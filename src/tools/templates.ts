@@ -64,7 +64,7 @@ import { MongoClient, ObjectId } from 'mongodb';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { DataClient } from '../clients/data-client.js';
 import type { TemplateClient } from '../clients/template-client.js';
-import { ok, err, toErrorEnvelope, checkMode, templateEditConflictEnvelope } from './helpers.js';
+import { ok, err, toErrorEnvelope, checkMode, templateEditConflictEnvelope, DOCUMENT_MAX_RESPONSE_CHARS } from './helpers.js';
 import { TIMEOUTS } from '../config/timeouts.js';
 import { logger } from '../logger.js';
 import {
@@ -335,18 +335,30 @@ export function registerTemplateTools(
           });
         }
 
-        // Build the base template response with all fields
+        // Build the base template response. "detailed" (default) keeps the
+        // full bodies; "concise" swaps them for their sizes so the model can
+        // inspect a template without paying for 50 KB of HTML.
+        const concise = params.response_format === 'concise';
         const template: Record<string, unknown> = {
           id: String(doc['_id']),
           name: doc['name'] ?? null,
           format: doc['format'] ?? null,
           tags: Array.isArray(doc['tags']) ? doc['tags'] : [],
-          htmlBody: doc['htmlBody'] ?? null,
-          mjmlBody: doc['mjmlBody'] ?? null,
+          ...(concise
+            ? {
+                htmlBodyChars: typeof doc['htmlBody'] === 'string' ? doc['htmlBody'].length : 0,
+                mjmlBodyChars: typeof doc['mjmlBody'] === 'string' ? doc['mjmlBody'].length : 0,
+                response_format: 'concise',
+                note: 'htmlBody, mjmlBody and processedImages omitted. Call nevent_get_template again with response_format="detailed" to get them.',
+              }
+            : {
+                htmlBody: doc['htmlBody'] ?? null,
+                mjmlBody: doc['mjmlBody'] ?? null,
+                processedImages: doc['processedImages'] ?? null,
+              }),
           content_nature: doc['content_nature'] ?? null,
           content_nature_confidence: doc['content_nature_confidence'] ?? null,
           content_nature_reasoning: doc['content_nature_reasoning'] ?? null,
-          processedImages: doc['processedImages'] ?? null,
           createdAt: doc['createdAt'] ?? null,
           createdBy: doc['createdBy'] ?? null,
           modifiedAt: doc['modifiedAt'] ?? null,
@@ -372,7 +384,15 @@ export function registerTemplateTools(
           };
         }
 
-        return ok({ template });
+        // A template is one whole document the caller may need to edit, so it
+        // gets a higher cap than ordinary responses.
+        return ok(
+          { template },
+          {
+            documentCap: DOCUMENT_MAX_RESPONSE_CHARS,
+            hint: 'The template is larger than the response limit. Call nevent_get_template with response_format="concise" for metadata and sizes, or edit it with nevent_update_template instead of reading it whole.',
+          }
+        );
       } catch (caught) {
         return err(toErrorEnvelope(caught));
       }

@@ -18,6 +18,7 @@
  */
 
 import { z } from 'zod';
+import { ResponseFormatSchema } from './response-format.js';
 
 // ---------------------------------------------------------------------------
 // Tool: nevent_list_templates
@@ -99,6 +100,9 @@ export const GetTemplateSchema = {
       'The Identifier of the template to retrieve. ' +
       'Get valid IDs from nevent_list_templates.'
     ),
+
+  /** Concise omits the HTML/MJML bodies. */
+  response_format: ResponseFormatSchema,
 };
 
 // ---------------------------------------------------------------------------

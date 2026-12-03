@@ -35,7 +35,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { MongoClient, ObjectId } from 'mongodb';
 import type { DataClient } from '../clients/data-client.js';
-import { ok, err, toErrorEnvelope, checkMode } from './helpers.js';
+import { ok, err, toErrorEnvelope, checkMode, DOCUMENT_MAX_RESPONSE_CHARS } from './helpers.js';
 import { TIMEOUTS } from '../config/timeouts.js';
 import {
   ListCampaignsSchema,
@@ -266,7 +266,9 @@ export function registerCampaignTools(
           });
         }
 
-        // Map to a clean, documented response shape
+        // Map to a clean, documented response shape. "detailed" (default) is the
+        // full record; "concise" drops the email body and the tracked link list.
+        const concise = params.response_format === 'concise';
         const campaign = {
           id: doc['_id']?.toString() ?? '',
           name: doc['name'] ?? null,
@@ -274,12 +276,14 @@ export function registerCampaignTools(
           channel: doc['channel'] ?? null,
           active_channels: doc['active_channels'] ?? null,
 
-          // Email content
+          // Email content ("concise" replaces the body with its size)
           emailSubject: doc['emailSubject'] ?? null,
           previewText: doc['previewText'] ?? null,
           fromName: doc['fromName'] ?? null,
           mailFrom: doc['mailFrom'] ?? null,
-          emailBody: doc['emailBody'] ?? null,
+          ...(concise
+            ? { emailBodyChars: typeof doc['emailBody'] === 'string' ? doc['emailBody'].length : 0 }
+            : { emailBody: doc['emailBody'] ?? null }),
 
           // SMS/WhatsApp content
           message: doc['message'] ?? null,
@@ -321,7 +325,13 @@ export function registerCampaignTools(
           },
 
           // Link tracking
-          tracked_links: doc['tracked_links'] ?? [],
+          ...(concise
+            ? {
+                tracked_links_count: Array.isArray(doc['tracked_links']) ? doc['tracked_links'].length : 0,
+                response_format: 'concise',
+                note: 'emailBody and tracked_links omitted. Call nevent_get_campaign again with response_format="detailed" to get them.',
+              }
+            : { tracked_links: doc['tracked_links'] ?? [] }),
 
           // Audit fields
           createdAt: doc['createdAt'] ?? null,
@@ -329,7 +339,11 @@ export function registerCampaignTools(
           modifiedAt: doc['modifiedAt'] ?? null,
         };
 
-        return ok(campaign);
+        // The record may carry the whole email body: give it the document cap.
+        return ok(campaign, {
+          documentCap: DOCUMENT_MAX_RESPONSE_CHARS,
+          hint: 'The campaign is larger than the response limit. Call nevent_get_campaign with response_format="concise" (metrics and metadata only) or use nevent_get_campaign_metrics.',
+        });
       } catch (caught) {
         return err(toErrorEnvelope(caught));
       }
