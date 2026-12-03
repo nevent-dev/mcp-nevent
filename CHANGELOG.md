@@ -12,6 +12,8 @@ Behavior changes to know before deploying:
 - Browser `Origin`s outside the allowlist are rejected with `403` in production, including `/token`, `/register` and `/revoke`. MCP Inspector served from `localhost` no longer works against production; add the origin to `MCP_ALLOWED_ORIGINS` to allow it. Requests without `Origin` and `/.well-known/*` discovery metadata (CORS `*`) are unaffected.
 - A request with an unknown or expired `Mcp-Session-Id` returns `404` (JSON-RPC `-32001`) instead of `400`.
 - Sessions expire after 30 idle minutes (`MCP_SESSION_IDLE_TTL_MINUTES`) instead of 30 minutes after creation; a session with an open response (SSE stream, running tool call) is never reaped while it is open.
+- `nevent_sending_setup` masks the sender `from` and `replyTo` addresses (and any address quoted in a warning) as `a***@domain` for bearer-passthrough sessions (nev-helpbot) and read-only OAuth clients; the domain stays whole. Admin / Owner sessions and stdio keep the full values. Fail-closed: if the session cannot be determined, the addresses are masked. New per-session flag `maskPersonalData` in the tool-call context (`src/call-context.ts`), derived in `createNeventServer` from the session policy.
+- `confirmation_token` is redacted in the pino logger as well (defence in depth).
 - OAuth sessions are limited to 60 write (WRITE/DELETE) tool calls per user per hour (`MCP_OAUTH_WRITES_PER_HOUR`, `0` disables).
 - Tool responses are truncated at 80,000 characters (`MCP_MAX_RESPONSE_CHARS`, `0` disables); `nevent_get_template` and `nevent_get_campaign` allow 200,000.
 

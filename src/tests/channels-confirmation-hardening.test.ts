@@ -170,6 +170,27 @@ describe('changed audience notice (suggestion 3)', () => {
     expect(posts(calls)).toHaveLength(0);
   });
 
+  it('a push token minted for audience X, presented when the audience is Y: fresh preview and token, the POST never runs', async () => {
+    let size = 100;
+    const r = routes();
+    const { impl, calls } = routedFetch({ ...r, [`GET ${PREVIEW_URL}`]: () => ({ candidateUsers: size, blockers: [] }) });
+    const { server } = setupChannels(impl);
+    const oldToken = tokenOf(await server.invoke('nevent_send_push', push))!;
+    size = 250;
+    const stale = await server.invoke('nevent_send_push', { ...push, confirmed: true, confirmation_token: oldToken });
+    const e = errorOf(stale);
+    expect(e.message).toContain('la audiencia ha cambiado (100 → 250)');
+    const freshToken = tokenOf(stale)!;
+    expect(freshToken).toBeTruthy();
+    expect(freshToken).not.toBe(oldToken);
+    expect(posts(calls)).toHaveLength(0);
+    // the old token still does nothing; only the fresh one (bound to the new size) goes through
+    errorOf(await server.invoke('nevent_send_push', { ...push, confirmed: true, confirmation_token: oldToken }));
+    expect(posts(calls)).toHaveLength(0);
+    await server.invoke('nevent_send_push', { ...push, confirmed: true, confirmation_token: freshToken });
+    expect(posts(calls)).toHaveLength(1);
+  });
+
   it('says the SMS count changed when the target now has other numbers', async () => {
     let failed = 5;
     const { impl, calls } = routedFetch({

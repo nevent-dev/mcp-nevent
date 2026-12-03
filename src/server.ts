@@ -205,6 +205,13 @@ export interface CreateNeventServerOptions {
    * (`tenantId:userId`); READ tools are never limited.
    */
   writeRateLimit?: { limiter: WriteRateLimiter; key: string };
+
+  /**
+   * Mask personal data (sender e-mail addresses) in tool results. Defaults to `true` for restricted sessions
+   * (bearer-passthrough, which always sets `principalLog` and `toolFilter`, and read-only OAuth clients, which
+   * set `toolFilter`) and to `false` for unrestricted ones (OAuth Admin / Owner, stdio).
+   */
+  maskPersonalData?: boolean;
 }
 
 /**
@@ -390,6 +397,7 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
     principalLog,
     writeRateLimit,
   } = options;
+  const maskPersonalData = options.maskPersonalData ?? (toolFilter !== undefined || principalLog !== undefined);
 
   const server = new McpServer(
     {
@@ -419,6 +427,7 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
     userId,
     getTenantId: () => principalLog?.effectiveTenantId ?? dataClient.activeTenantId ?? null,
     getHomeTenantId: () => providedSessionClients?.homeTenantId ?? null,
+    maskPersonalData,
   });
 
   // ---------------------------------------------------------------------------

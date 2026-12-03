@@ -25,6 +25,12 @@ export interface ToolCallContext {
   getTenantId: () => string | null;
   /** Tenant the session started in, or `null` when unknown. */
   getHomeTenantId: () => string | null;
+  /**
+   * `true` when the session must not receive personal data a tool could otherwise show (bearer-passthrough
+   * sessions and read-only OAuth clients). Set once per session by `createNeventServer`; read by handlers
+   * through {@link shouldMaskPersonalData}.
+   */
+  maskPersonalData: boolean;
 }
 
 /** Log fields derived from the current context (empty outside a tool call). */
@@ -40,6 +46,15 @@ const storage = new AsyncLocalStorage<ToolCallContext>();
 /** Run `fn` with `ctx` as the current tool-call context. */
 export function runWithToolCallContext<T>(ctx: ToolCallContext, fn: () => T): T {
   return storage.run(ctx, fn);
+}
+
+/**
+ * Whether the tool in flight must mask personal data (e-mail addresses) in what it returns.
+ *
+ * Fail-closed: outside a tool invocation (no context) the answer is `true`.
+ */
+export function shouldMaskPersonalData(): boolean {
+  return storage.getStore()?.maskPersonalData ?? true;
 }
 
 /**

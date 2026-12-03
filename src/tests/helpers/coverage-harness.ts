@@ -6,6 +6,7 @@
  */
 
 import { expect, vi } from 'vitest';
+import { runWithToolCallContext } from '../../call-context.js';
 import { DataClient } from '../../clients/data-client.js';
 import { registerEventDetailTool } from '../../tools/event-detail.js';
 import { registerSalesTools } from '../../tools/sales.js';
@@ -34,7 +35,7 @@ export const USER_ID = '64f3a1b2c8e94d001e2a7f3c';
 type ToolHandler = (params: Record<string, unknown>) => Promise<unknown>;
 
 /** Minimal McpServer double: records handler, description and annotations of each tool. */
-export function makeMockServer() {
+export function makeMockServer(maskPersonalData = false) {
   const handlers: Record<string, ToolHandler> = {};
   const annotations: Record<string, Record<string, unknown>> = {};
   const descriptions: Record<string, string> = {};
@@ -51,7 +52,9 @@ export function makeMockServer() {
     },
     async invoke(name: string, params: Record<string, unknown> = {}) {
       if (!handlers[name]) throw new Error(`Tool "${name}" not registered`);
-      return handlers[name]!(params);
+      // Same context the real call wrapper opens; `maskPersonalData` mirrors a restricted session.
+      const ctx = { toolName: name, userId: null, getTenantId: () => null, getHomeTenantId: () => null, maskPersonalData };
+      return runWithToolCallContext(ctx, () => handlers[name]!(params));
     },
   };
 }
@@ -149,9 +152,9 @@ export function setupOps(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt') 
 export const TEST_SESSION_JWT = `h.${Buffer.from(JSON.stringify({ sub: 'user-test', tenantId: 'tenant-xyz' })).toString('base64url')}.s`;
 
 /** Register the phase 3 channel tools on a mock server and stub `fetch`. */
-export function setupChannels(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESSION_JWT) {
+export function setupChannels(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESSION_JWT, maskPersonalData = false) {
   const dataClient = new DataClient({ baseUrl: DATA, jwtToken: jwt }, 'tenant-xyz');
-  const server = makeMockServer();
+  const server = makeMockServer(maskPersonalData);
   registerWhatsAppTemplateReadTools(server as never, dataClient, API);
   registerWhatsAppTemplateOpsTools(server as never, dataClient, API);
   registerChannelPreviewTool(server as never, dataClient, API);

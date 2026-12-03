@@ -299,6 +299,22 @@ export function maskEmailAddress(email: string): string {
   return `${email[0]}***${email.slice(at)}`;
 }
 
+const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+
+/**
+ * Masks every e-mail address found in any string of `value` (`a***@domain`, the domain stays), at any depth:
+ * `fromEmail`, `replyTo`, `Name <a@b.com>` and addresses quoted in warnings or blocker details.
+ * Idempotent; returns a copy.
+ */
+export function maskEmailsDeep<T>(value: T): T {
+  if (typeof value === 'string') return value.replace(EMAIL_PATTERN, (m) => maskEmailAddress(m)) as T;
+  if (Array.isArray(value)) return value.map((v) => maskEmailsDeep(v)) as T;
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, maskEmailsDeep(v)])) as T;
+  }
+  return value;
+}
+
 /** `Ana María` -> `A.`; empty or non-text -> undefined. */
 export function nameInitials(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
