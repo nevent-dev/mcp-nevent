@@ -18,7 +18,7 @@
  *
  * All tools require roles ADMIN | OWNER | SUPERADMIN.
  * Tenant is resolved from the JWT — no tenant_id parameter is accepted.
- * WRITE tools are gated behind STANDARD or FULL operation mode via checkMode().
+ * WRITE tools are additionally gated by the server operation mode via checkMode() (self-hosting guard).
  *
  * @module tools/short-urls
  */
@@ -88,7 +88,7 @@ export function registerShortUrlTools(
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_list_short_urls',
-    'List all short URLs for the current tenant with their tracking metrics (click count, last clicked). ' +
+    'List all Magic Links / short URLs (enlaces mágicos / enlaces cortos, Tools > Magic links in the admin panel) for the current tenant with their tracking metrics (click count, last clicked). ' +
     'Use to discover existing campaign links or to audit active tracking URLs. ' +
     'Returns items (array of ShortUrlDTO), total, page, pageSize, totalPages. ' +
     'Key fields per item: id (use with nevent_get_short_url_metrics or nevent_get_short_url_clicks), ' +
@@ -173,7 +173,7 @@ export function registerShortUrlTools(
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_get_short_url_campaign_metrics',
-    'Get aggregated click metrics across a parent short URL and all its per-user variants. ' +
+    'Get aggregated click metrics (CTR, clicks, tracking) of a Magic Link across a parent short URL and all its per-user variants. ' +
     'Use when a marketing campaign was sent with per-user tracking links (created via ' +
     'nevent_create_bulk_user_short_urls) to see total reach and CTR. ' +
     'Requires the `parentShortCode` from nevent_list_short_urls (where isParent=true). ' +
@@ -235,7 +235,7 @@ export function registerShortUrlTools(
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_list_short_url_user_links',
-    'List all per-user short URL variants created under a parent (campaign) short URL. ' +
+    'List all per-user Magic Link variants (enlaces mágicos por usuario) created under a parent (campaign) short URL. ' +
     'Use after nevent_create_bulk_user_short_urls to inspect the generated links, or to audit ' +
     'which users have a tracking link for a campaign. ' +
     'Requires the `parentShortCode` from nevent_list_short_urls (where isParent=true). ' +
@@ -265,14 +265,13 @@ export function registerShortUrlTools(
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_create_short_url',
-    'Create a new short URL that redirects to the specified destination. ' +
+    'Create a Magic Link (short link / enlace mágico / enlace corto / tracking link) that redirects to the specified destination and counts clicks. ' +
     'Persists immediately — the short code is active as soon as the call returns. ' +
     'Requires at minimum a valid longUrl. All other fields are optional. ' +
     'Returns the created ShortUrlDTO with: id, shortCode, shortUrl (full redirect URL), ' +
     'longUrl, title, tags, isActive. ' +
     'Use the returned shortCode with nevent_create_bulk_user_short_urls to generate per-user variants. ' +
-    'WRITE operation — requires STANDARD or FULL operation mode. ' +
-    'In READ_ONLY mode this tool returns an operation_not_permitted error immediately without making any API call.',
+    'Creates/changes data in the organization: requires the Admin or Owner role.',
     CreateShortUrlSchema,
     { title: 'Create short URL', ...WRITE_ANNOTATIONS_BASE },
     async (params) => {
@@ -301,14 +300,13 @@ export function registerShortUrlTools(
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_update_short_url',
-    'Update an existing short URL\'s configuration. Only provided fields are changed — ' +
+    'Update an existing Magic Link / short URL (enlace mágico / corto). Only provided fields are changed — ' +
     'omitted fields remain unchanged. Changes apply immediately. ' +
     'Use after nevent_list_short_urls to get the `id`. ' +
     'Supported updates: title, expiresAt (pass null to remove expiration), isActive (true/false), ' +
     'tags (replaces existing), metadata (replaces existing), longUrl (changes redirect destination). ' +
     'Returns the updated ShortUrlDTO. ' +
-    'WRITE operation — requires STANDARD or FULL operation mode. ' +
-    'In READ_ONLY mode this tool returns an operation_not_permitted error immediately without making any API call.',
+    'Creates/changes data in the organization: requires the Admin or Owner role.',
     UpdateShortUrlSchema,
     { title: 'Update short URL', ...WRITE_ANNOTATIONS_BASE, destructiveHint: true },
     async (params) => {
@@ -341,7 +339,7 @@ export function registerShortUrlTools(
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_create_bulk_user_short_urls',
-    'Generate per-user short URL variants for an existing parent short URL. ' +
+    'Generate per-user Magic Links (enlaces mágicos personalizados / por usuario) for an existing parent short URL. ' +
     'Each user receives their own unique short link that resolves to the same destination as the parent, ' +
     'but identifies the user on click — used for fan-level click attribution in email/SMS campaigns. ' +
     'The parent short URL must already exist (create it first with nevent_create_short_url). ' +
@@ -349,8 +347,7 @@ export function registerShortUrlTools(
     'Returns: parentShortCode, totalRequested, totalCreated, ' +
     'createdLinks (array of ShortUrlDTO with userId, shortCode, shortUrl per user). ' +
     'Use nevent_get_short_url_campaign_metrics afterwards to track aggregate CTR. ' +
-    'WRITE operation — requires STANDARD or FULL operation mode. ' +
-    'In READ_ONLY mode this tool returns an operation_not_permitted error immediately without making any API call. ' +
+    'Creates data in the organization: requires the Admin or Owner role. ' +
     'Note: parentShortCode is sent in both the URL path and request body — they must match (validated server-side).',
     CreateBulkUserShortUrlsSchema,
     { title: 'Create bulk user short URLs', ...WRITE_ANNOTATIONS_BASE },

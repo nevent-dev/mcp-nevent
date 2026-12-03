@@ -182,7 +182,7 @@ export function registerTemplateTools(
 
   server.tool(
     'nevent_list_templates',
-    'Call this to discover available email templates before creating a campaign. Returns templates for the active tenant: id, name, tags, and whether they use MJML or HTML. Use the returned template id in nevent_create_campaign. Call nevent_get_template to inspect the full HTML/MJML source of a specific template.',
+    'Call this to discover available email templates before creating a campaign. Returns templates for the active tenant: id, name, tags, and whether they use MJML or HTML. Use the returned template id in nevent_create_campaign. Call nevent_get_template to inspect the full HTML/MJML source of a specific template. Also known as: plantillas, diseños de email (Campañas > Plantillas).',
     ListTemplatesSchema,
     { title: 'List email templates', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (params) => {
@@ -275,7 +275,7 @@ export function registerTemplateTools(
 
   server.tool(
     'nevent_get_template',
-    'Retrieve the full content of an email template: MJML source, rendered HTML, tags, and usage metrics (how many campaigns used this template). Call this after nevent_list_templates when the user wants to inspect, copy, or modify a template. Next step: nevent_update_template to change the content, or nevent_create_campaign to use this template in a new campaign.',
+    'Retrieve the full content of an email template: MJML source, rendered HTML, tags, and usage metrics (how many campaigns used this template). Call this after nevent_list_templates when the user wants to inspect, copy, or modify a template. Next step: nevent_update_template to change the content, or nevent_create_campaign to use this template in a new campaign. Also known as: plantilla.',
     GetTemplateSchema,
     { title: 'Get email template', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (params) => {
@@ -390,7 +390,7 @@ export function registerTemplateTools(
 
   server.tool(
     'nevent_create_template',
-    'Create and persist a new email template with MJML or raw HTML content. Prefer MJML for responsive email (set format="MJML"). The template is saved and available for reuse across campaigns. After creation, call nevent_create_campaign with the returned template id to send it to a segment.',
+    'Create and persist a new email template with MJML or raw HTML content. Prefer MJML for responsive email (set format="MJML"). The template is saved and available for reuse across campaigns. After creation, call nevent_create_campaign with the returned template id to send it to a segment. Also known as: crear plantilla / diseño de email.',
     CreateTemplateSchema,
     { title: 'Create email template', readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async (params) => {
@@ -500,7 +500,7 @@ export function registerTemplateTools(
 
   server.tool(
     'nevent_update_template',
-    'Update an existing email template: change the name, MJML/HTML content, or tags. Call nevent_get_template first to inspect the current version before modifying. At least one of name, content, or tags must be provided. Note: updating a template does NOT retroactively change campaigns already sent with it. If the template changed since you read it (another editor, the image processor or an AI edit), nev-api answers 409 template_edit_conflict and nothing is written: re-read it with nevent_get_template, re-apply your change on the current content and call this tool again (it never retries by itself).',
+    'Update an existing email template: change the name, MJML/HTML content, or tags. Call nevent_get_template first to inspect the current version before modifying. At least one of name, content, or tags must be provided. Note: updating a template does NOT retroactively change campaigns already sent with it. If the template changed since you read it (another editor, the image processor or an AI edit), nev-api answers 409 template_edit_conflict and nothing is written: re-read it with nevent_get_template, re-apply your change on the current content and call this tool again (it never retries by itself). Also known as: editar plantilla.',
     UpdateTemplateSchema,
     { title: 'Update email template', readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     async (params) => {
@@ -655,7 +655,7 @@ export function registerTemplateTools(
 
   server.tool(
     'nevent_clone_template',
-    'Clone an existing email template to create a duplicate as a starting point for a new campaign. ' +
+    'Clone an existing email template to create a duplicate as a starting point for a new campaign. Also known as: duplicar plantilla. ' +
     'Use after nevent_list_templates to pick a template to duplicate. ' +
     'Returns the new cloned template (id, name with "(Copy)" suffix, format, tags). ' +
     'Typically follow with nevent_rename_template and nevent_update_template to customize the clone.',
@@ -697,7 +697,7 @@ export function registerTemplateTools(
 
   server.tool(
     'nevent_rename_template',
-    'Rename an email template without modifying its content (lightweight — no re-render triggered). ' +
+    'Rename an email template without modifying its content (lightweight — no re-render triggered). Also known as: renombrar plantilla. ' +
     'Use after nevent_clone_template to give the clone a proper name, or to reorganize existing templates. ' +
     'Returns the updated template with the new name. ' +
     'Next step: nevent_update_template to change content, or nevent_preview_template to validate rendering.',
@@ -738,7 +738,7 @@ export function registerTemplateTools(
 
   server.tool(
     'nevent_preview_template',
-    'Preview a template with merge tags resolved against a sample user\'s profile. ' +
+    'Preview a template with merge tags resolved against a sample user\'s profile. Also known as: vista previa de plantilla. ' +
     'Returns originalBody (raw {{tags}}) and personalizedBody (tags replaced with user data), ' +
     'plus detectedMergeTags (all unique tags found). ' +
     'Always call before nevent_send_test_template to validate rendering. ' +
@@ -793,7 +793,7 @@ export function registerTemplateTools(
 
   server.tool(
     'nevent_send_test_template',
-    'Send a test email of the template to one or more email addresses via SES. ' +
+    'Send a test email of the template to one or more email addresses via SES. Also known as: enviar prueba / email de prueba. ' +
     'Use after nevent_preview_template validates rendering. ' +
     'Test emails carry test indicators in headers and are sent via AWS SES. ' +
     'This call may take up to 60 seconds due to SES delivery. ' +

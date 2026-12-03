@@ -189,7 +189,7 @@ export function registerMediaTools(
 
   server.tool(
     'nevent_upload_image',
-    'Upload an image to the Nevent media library and get a CDN URL. ' +
+    'Upload an image to the Nevent media library and get a CDN URL. Also known as: subir imagen / archivo a la biblioteca de medias. ' +
     'Accepts base64-encoded images as a data URL (data:image/png;base64,...) or as raw base64 with an explicit mimeType. ' +
     'Returns a destinationUrl (CloudFront CDN URL) that can be used directly in <img src="..."> inside email template HTML. ' +
     'Maximum decoded size: 5 MB. ' +
@@ -249,7 +249,7 @@ export function registerMediaTools(
 
   server.tool(
     'nevent_list_images',
-    'List all images stored in the Nevent media library for the current tenant. ' +
+    'List all images stored in the Nevent media library for the current tenant. Also known as: biblioteca de medias, imágenes. ' +
     'Returns each image\'s CDN URL (src), file name, MIME type, and size in bytes. ' +
     'Use the src value in <img src="..."> in email template HTML, or pass it to nevent_delete_image to remove it.',
     ListImagesSchema,
@@ -276,7 +276,7 @@ export function registerMediaTools(
     'Permanently delete one or more images from the Nevent media library. ' +
     'Provide the CDN URLs (src / destinationUrl) from nevent_list_images or nevent_upload_image. ' +
     'The operation is irreversible. Any email template HTML that references the deleted URLs will show broken images. ' +
-    'Requires FULL operation mode (NEVENT_OPERATION_MODE=FULL) and ADMIN, SUPERADMIN, or OWNER role.',
+    'Irreversible. Requires the Admin or Owner role.',
     DeleteImageSchema,
     { title: 'Delete images from media library', readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     async (params) => {

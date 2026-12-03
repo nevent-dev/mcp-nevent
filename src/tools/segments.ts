@@ -155,7 +155,7 @@ export function registerSegmentTools(
 
   server.tool(
     'nevent_list_segments',
-    'Call this FIRST when you need to build or target an audience. Returns all saved segments for the active tenant: id, name, estimated contact count, and last-execution date. Use the returned segment ids to call nevent_get_segment (for the filter definition), nevent_segment_preview (to verify the audience), or nevent_create_campaign (to send a campaign to that segment).',
+    'Call this FIRST when you need to build or target an audience. Returns all saved segments for the active tenant: id, name, estimated contact count, and last-execution date. Use the returned segment ids to call nevent_get_segment (for the filter definition), nevent_segment_preview (to verify the audience), or nevent_create_campaign (to send a campaign to that segment). Also known as: segmentos, audiencias, listas de contactos (Audiencia > Segmentos in the admin panel).',
     ListSegmentsSchema,
     { title: 'List segments', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (_params) => {
@@ -216,7 +216,7 @@ export function registerSegmentTools(
 
   server.tool(
     'nevent_get_segment',
-    'Retrieve the complete filter definition of a specific segment (criteria stanzas, operators, values) along with its estimated contact count and metadata. Call this after nevent_list_segments when you need to inspect, clone, or explain a segment\'s logic. Next step: nevent_segment_preview to count the audience, or nevent_update_segment to modify the definition.',
+    'Retrieve the complete filter definition of a specific segment (criteria stanzas, operators, values) along with its estimated contact count and metadata. Call this after nevent_list_segments when you need to inspect, clone, or explain a segment\'s logic. Next step: nevent_segment_preview to count the audience, or nevent_update_segment to modify the definition. Also known as: segmento, audiencia.',
     GetSegmentSchema,
     { title: 'Get segment details', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (params) => {
@@ -279,7 +279,7 @@ export function registerSegmentTools(
 
   server.tool(
     'nevent_create_segment',
-    'Create and persist a new audience segment from a filter definition. ' +
+    'Create and persist a new audience segment from a filter definition. Also known as: crear segmento / audiencia (Audiencia > Segmentos). ' +
     'SEMANTICS: criteria in the same stanza are OR-combined — a fan matches the stanza if ANY criterion matches. ' +
     'Stanzas are AND-combined — a fan must match EVERY stanza. ' +
     'To require A AND B, put them in separate stanzas; to accept A OR B, put both in the same stanza. ' +
@@ -374,7 +374,7 @@ export function registerSegmentTools(
 
   server.tool(
     'nevent_update_segment',
-    'Modify an existing segment\'s name and/or filter definition. Call this after nevent_get_segment to inspect the current definition before changing it. At least one of name or definition must be provided. After update, call nevent_segment_preview to confirm the new audience count before scheduling a campaign.',
+    'Modify an existing segment\'s name and/or filter definition. Call this after nevent_get_segment to inspect the current definition before changing it. At least one of name or definition must be provided. After update, call nevent_segment_preview to confirm the new audience count before scheduling a campaign. Also known as: editar segmento / audiencia.',
     UpdateSegmentSchema,
     { title: 'Update segment', readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     async (params) => {
