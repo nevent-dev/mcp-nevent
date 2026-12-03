@@ -81,6 +81,14 @@ export const SendPushSchema = {
       'Must be true to send, and only after the user has explicitly agreed to THIS exact notification (read them the title, the text and the number of people it reaches). ' +
       'Without it nothing is sent and the tool answers with the audience size, the content and what would happen.'
     ),
+  confirmation_token: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .describe(
+      'The confirmation_token returned by the preview (the first call without confirmed), unchanged. Required together with confirmed=true: a confirmed call without it, with an expired one (10 minutes), or whose parameters / audience / counts no longer match the preview does not send and answers a new preview.'
+    ),
 };
 
 // ---------------------------------------------------------------------------
@@ -108,6 +116,14 @@ export const ResendSmsSchema = {
     .describe(
       'Must be true to resend, and only after the user has explicitly agreed to resend THAT campaign\'s SMS (tell them how many and that each one costs credits again). ' +
       'Without it nothing is sent and the tool answers with the counts and what would happen.'
+    ),
+  confirmation_token: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .describe(
+      'The confirmation_token returned by the preview (the first call without confirmed), unchanged. Required together with confirmed=true: a confirmed call without it, with an expired one (10 minutes), or whose parameters / audience / counts no longer match the preview does not send and answers a new preview.'
     ),
 };
 

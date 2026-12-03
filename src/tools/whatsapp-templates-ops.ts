@@ -33,7 +33,8 @@ import type { DataClient } from '../clients/data-client.js';
 import { WriteApi } from '../clients/write-api.js';
 import { ok, err, checkMode } from './helpers.js';
 import { explainError, invalidRequest, asRecord, asArray } from './read-support.js';
-import { writeAnnotations, confirmationRequired, auditAction } from './ops-support.js';
+import { writeAnnotations, confirmationRequired, auditAction, unknownOutcomeError } from './ops-support.js';
+import { evaluateConfirmation, fingerprint } from './confirmation-token.js';
 import { projectTemplateDetail } from './channel-projections.js';
 import {
   ManageWhatsAppTemplateSchema,
@@ -187,7 +188,7 @@ export function registerWhatsAppTemplateOpsTools(server: McpServer, dataClient: 
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_submit_whatsapp_template',
-    'Send a DRAFT WhatsApp template to Meta for review. This hands the text to Meta: from then on the template is PENDING and can no longer be edited or deleted from here; Meta answers (usually within minutes to a day) with APPROVED or REJECTED, and only an APPROVED template can be used in a WhatsApp campaign. Every message later sent with it is billed by Meta per message (MARKETING templates cost the most). It needs confirmed=true after the user explicitly agreed to send THAT named template to Meta (the first call without it sends nothing and returns the template text, category and what happens). Only DRAFT templates can be sent, and the organization needs WhatsApp connected. Check the answer later with nevent_list_whatsapp_templates view get. Create or edit the draft first with nevent_manage_whatsapp_template. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: enviar plantilla a Meta, solicitar aprobación de plantilla, enviar a revisión (Comunicaciones > WhatsApp > Plantillas).',
+    'Send a DRAFT WhatsApp template to Meta for review. This hands the text to Meta: from then on the template is PENDING and can no longer be edited or deleted from here; Meta answers (usually within minutes to a day) with APPROVED or REJECTED, and only an APPROVED template can be used in a WhatsApp campaign. Every message later sent with it is billed by Meta per message (MARKETING templates cost the most). It is a two-step send: FIRST call without confirmed (sends nothing; returns the template text, category, what happens and a confirmation_token), show that to the user, and only after they explicitly agree to send THAT named template to Meta call again with the same template_id, confirmed=true and that confirmation_token (valid 10 minutes; refused with a new preview if the template changed in between; a confirmed call without a token never sends). If the request times out the outcome is UNKNOWN: check nevent_list_whatsapp_templates view get (PENDING means it went through) before retrying, never retry blindly. Only DRAFT templates can be sent, and the organization needs WhatsApp connected. Check the answer later with nevent_list_whatsapp_templates view get. Create or edit the draft first with nevent_manage_whatsapp_template. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: enviar plantilla a Meta, solicitar aprobación de plantilla, enviar a revisión (Comunicaciones > WhatsApp > Plantillas).',
     SubmitWhatsAppTemplateSchema,
     writeAnnotations('Submit WhatsApp template to Meta', { destructive: true, openWorld: true }),
     async (params) => {
@@ -201,18 +202,34 @@ export function registerWhatsAppTemplateOpsTools(server: McpServer, dataClient: 
         if (status !== 'DRAFT') {
           return err(invalidRequest(`Only a DRAFT template can be sent to Meta; this one is ${status ?? 'in an unknown state'}.`, 'template_not_submittable', 'template_id'));
         }
-        if (params.confirmed !== true) {
+        const decision = evaluateConfirmation({
+          dataClient,
+          tool: 'nevent_submit_whatsapp_template',
+          params: { template_id: params.template_id },
+          // What Meta would receive: the text, header, footer, buttons and examples, and the record's own version stamp.
+          facts: { template: fingerprint({ preview: templatePreview(template), examples: template['variableExamples'], stamp: template['version'] ?? template['modifiedAt'] ?? template['updatedAt'] ?? null }) },
+          confirmed: params.confirmed,
+          confirmationToken: params.confirmation_token,
+        });
+        if (decision.status === 'preview') {
           return err(
             confirmationRequired(
               'confirmed',
               'submit_whatsapp_template',
               'the template is SENT TO META for review. It becomes PENDING and can no longer be edited or deleted from here; if Meta approves it, it can be used in WhatsApp campaigns, and every message sent with it is billed by Meta per message (a MARKETING template is the most expensive category).',
               templatePreview(template),
-              { stringMax: CONFIRMATION_TEXT_MAX }
+              { stringMax: CONFIRMATION_TEXT_MAX, confirmationToken: decision.token, ...(decision.notice !== undefined ? { notice: decision.notice } : {}) }
             )
           );
         }
-        const result = await api.nevApi('POST', `${BASE}/${id}/submit`);
+        let result: Awaited<ReturnType<typeof api.nevApi>>;
+        try {
+          result = await api.nevApi('POST', `${BASE}/${id}/submit`);
+        } catch (sendFailure) {
+          const unknown = unknownOutcomeError(sendFailure, 'The submission to Meta', 'nevent_list_whatsapp_templates view get (status PENDING means it went through)');
+          if (unknown) return err(unknown);
+          throw sendFailure;
+        }
         auditAction('nevent_submit_whatsapp_template', { templateId: params.template_id });
         return ok({ done: true, submitted: true, template: projectTemplateDetail(result.data), note: 'Meta is reviewing it. Check the result with nevent_list_whatsapp_templates view get.' });
       } catch (caught) {
@@ -299,7 +316,13 @@ async function updateTemplate(api: WriteApi, id: string, params: Params, existin
   const headerText = p.header_text ?? currentHeader;
   const footerText = p.footer_text ?? currentFooter;
   const buttons = p.buttons !== undefined ? toApiButtons(p.buttons) : existingButtons(existing);
-  const examples: Record<string, unknown> = { ...asRecord(existing['variableExamples']), ...(p.variable_examples ?? {}) };
+  // Examples of variables the new text no longer uses are dropped: Meta reviews every example sent, and a stale one
+  // (a value for a variable that was removed from the body) can get the template rejected.
+  const used = new Set(templateVariables(bodyText, headerText, ...buttons.map((b) => (typeof b['url'] === 'string' ? b['url'] : undefined))));
+  const examples: Record<string, unknown> = Object.fromEntries(
+    Object.entries({ ...asRecord(existing['variableExamples']), ...(p.variable_examples ?? {}) }).filter(([name]) => used.has(name))
+  );
+  const droppedExamples = Object.keys(p.variable_examples ?? {}).filter((name) => !used.has(name));
   const body: Record<string, unknown> = {
     templateType: 'STANDARD',
     bodyText,
@@ -315,6 +338,7 @@ async function updateTemplate(api: WriteApi, id: string, params: Params, existin
     done: true,
     action: 'update',
     template: projectTemplateDetail(updated),
+    ...(droppedExamples.length > 0 ? { ignored_examples: `Not sent: ${droppedExamples.join(', ')} (the text has no such {{variable}}).` } : {}),
     ...(missing.length > 0 ? { warning: `No example value for: ${missing.join(', ')}. Nevent will fill a generic one; realistic made-up values (variable_examples) improve the chance of approval.` } : {}),
   });
 }

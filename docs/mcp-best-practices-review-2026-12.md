@@ -77,6 +77,8 @@ Alcance: comparación del servidor `mcp-nevent` (v1.8.2, `@modelcontextprotocol/
 - **Propuesta:** envolver/etiquetar contenido de terceros como datos; revisar descripciones para que no den órdenes al modelo.
 
 ### 10. Confirmación real de envíos
+- **Hecho para los envíos de la fase 3** (`nevent_send_push`, `nevent_resend_sms`, `nevent_submit_whatsapp_template`): la vista previa devuelve un `confirmation_token` (HMAC-SHA256 sin estado sobre organización, usuario, tool, parámetros y hechos leídos: audiencia, recuento de SMS, contenido de la plantilla; caduca a los 10 minutos). La llamada con `confirmed: true` debe devolverlo; el servidor vuelve a leer los hechos y, si faltan, caducó o difieren, no envía y responde una vista previa nueva. La `Idempotency-Key` del push se deriva del token. Un timeout del envío responde `outcome_unknown`.
+- **Pendiente (seguimiento):** aplicar lo mismo a `nevent_schedule_campaign` (hoy sigue con `confirmed` sin ligar) y, después, a las acciones con `confirmed` de las fases 1-2.
 - **Propuesta:** `quote_campaign` emite un handle de confirmación opaco, ligado al usuario y con caducidad; `schedule_campaign` lo exige. Cuando los clientes soporten MRTR (`resultType: "input_required"`, spec 2026-07-28), usarlo para la confirmación del usuario.
 
 ## 🟡 Adopción

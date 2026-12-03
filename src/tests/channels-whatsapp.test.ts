@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { API, routedFetch, setupChannels, parse, errorOf, status } from './helpers/coverage-harness.js';
+import { API, routedFetch, setupChannels, parse, errorOf, status, tokenOf, previewThenConfirm } from './helpers/coverage-harness.js';
 import { templateVariables } from '../tools/whatsapp-templates-ops.js';
 
 vi.mock('../config/operation-mode.js', async (importOriginal) => {
@@ -274,6 +274,40 @@ describe('nevent_manage_whatsapp_template (WRITE)', () => {
     expect(calls[1]!.body).toEqual({ templateType: 'STANDARD', bodyText: 'Hola {{name}}, mañana abrimos puertas a las 22:00.', variableExamples: { name: 'Ana' } });
   });
 
+  it('update: examples of variables the new text no longer uses are not sent to Meta', async () => {
+    const existing = draft({ bodyText: 'Hola {{name}} de {{city}}', variableExamples: { name: 'Ana', city: 'Madrid' } });
+    const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: existing, [`PUT ${BASE}/tpl1`]: existing });
+    const { server } = setupChannels(impl);
+    // the new body keeps {{name}} only: the example of {{city}} must go, and a new example for a variable not in the text is ignored too
+    const out = parse(await server.invoke('nevent_manage_whatsapp_template', { action: 'update', template_id: 'tpl1', body_text: 'Hola {{name}}', variable_examples: { ghost: 'x' } })) as Json;
+    expect((calls[1]!.body as Json).variableExamples).toEqual({ name: 'Ana' });
+    expect(out.ignored_examples).toContain('ghost');
+  });
+
+  it('update: an example used by the header or by a dynamic button URL is kept', async () => {
+    const existing = draft({
+      bodyText: 'Hola',
+      headerText: 'Evento {{event}}',
+      variableExamples: { event: 'Big Night', code: 'ABC', stale: 'x' },
+      buttons: [{ type: 'URL', text: 'Ver', url: 'https://example.com/t/{{code}}' }],
+    });
+    const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: existing, [`PUT ${BASE}/tpl1`]: existing });
+    const { server } = setupChannels(impl);
+    await server.invoke('nevent_manage_whatsapp_template', { action: 'update', template_id: 'tpl1', footer_text: 'Nevent' });
+    expect((calls[1]!.body as Json).variableExamples).toEqual({ event: 'Big Night', code: 'ABC' });
+  });
+
+  it('update: header and footer can be cleared with "" (sent without them) and the description says so', async () => {
+    const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: draft(), [`PUT ${BASE}/tpl1`]: draft() });
+    const { server } = setupChannels(impl);
+    await server.invoke('nevent_manage_whatsapp_template', { action: 'update', template_id: 'tpl1', header_text: '' });
+    const body = calls[1]!.body as Json;
+    expect(body).not.toHaveProperty('headerText');
+    expect(body).not.toHaveProperty('headerFormat');
+    expect(body.footerText).toBe('Nevent');
+    expect((server.schemas['nevent_manage_whatsapp_template'] as Record<string, { description?: string }>)['header_text']!.description).toContain('removes it on update');
+  });
+
   it('update: refuses what is not a DRAFT, a carousel, or a media header, and an update with nothing in it', async () => {
     for (const [existing, code] of [
       [draft({ status: 'APPROVED' }), 'template_not_editable'],
@@ -351,8 +385,8 @@ describe('nevent_submit_whatsapp_template (DELETE class)', () => {
   it('confirmed POSTs /submit and answers the template without the Meta id', async () => {
     const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: draft(), [`POST ${BASE}/tpl1/submit`]: draft({ status: 'PENDING' }) });
     const { server } = setupChannels(impl);
-    const out = parse(await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1', confirmed: true })) as Json;
-    expect(calls.map((c) => c.method)).toEqual(['GET', 'POST']);
+    const out = parse(await previewThenConfirm(server, 'nevent_submit_whatsapp_template', { template_id: 'tpl1' })) as Json;
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'GET', 'POST']);
     expect(out).toMatchObject({ done: true, submitted: true });
     expect(out.template.status).toBe('PENDING');
     expect(JSON.stringify(out)).not.toContain('meta-secret-id');
@@ -371,7 +405,7 @@ describe('nevent_submit_whatsapp_template (DELETE class)', () => {
       [`POST ${BASE}/tpl1/submit`]: status(422, { errorCode: 'whatsapp_template_invalid', message: 'Header text exceeds 60 characters (75)' }),
     });
     const { server } = setupChannels(impl);
-    const error = errorOf(await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1', confirmed: true }));
+    const error = errorOf(await previewThenConfirm(server, 'nevent_submit_whatsapp_template', { template_id: 'tpl1' }));
     expect(error.code).toBe('whatsapp_template_invalid');
     expect(error.message).toContain('Header text exceeds 60');
   });
@@ -382,6 +416,55 @@ describe('nevent_submit_whatsapp_template (DELETE class)', () => {
       [`POST ${BASE}/tpl1/submit`]: status(409, { errorCode: 'whatsapp_not_configured', message: 'WhatsApp is not configured for this account' }),
     });
     const { server } = setupChannels(impl);
-    expect(errorOf(await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1', confirmed: true })).code).toBe('whatsapp_not_configured');
+    expect(errorOf(await previewThenConfirm(server, 'nevent_submit_whatsapp_template', { template_id: 'tpl1' })).code).toBe('whatsapp_not_configured');
+  });
+
+  describe('preview confirmation token', () => {
+    const submitUrl = `${BASE}/tpl1/submit`;
+
+    it('the preview carries a token; confirmed without one (or with a stale one) sends nothing', async () => {
+      const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: draft(), [`POST ${submitUrl}`]: draft({ status: 'PENDING' }) });
+      const { server } = setupChannels(impl);
+      const preview = await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1' });
+      expect(tokenOf(preview)).toMatch(/^v1\./);
+      expect(errorOf(await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1', confirmed: true })).message).toContain('without a confirmation_token');
+      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    });
+
+    it('refuses when the template was edited since the preview and shows the new text with a new token', async () => {
+      let current = draft();
+      const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: () => current, [`POST ${submitUrl}`]: draft({ status: 'PENDING' }) });
+      const { server } = setupChannels(impl);
+      const token = tokenOf(await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1' }))!;
+      current = draft({ bodyText: 'Texto editado despues de la vista previa' });
+      const stale = await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1', confirmed: true, confirmation_token: token });
+      expect(errorOf(stale).message).toContain('Texto editado despues de la vista previa');
+      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+      expect(parse(await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1', confirmed: true, confirmation_token: tokenOf(stale) }))).toMatchObject({ submitted: true });
+    });
+
+    it('a token of another template does not confirm this one', async () => {
+      const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: draft(), [`GET ${BASE}/tpl2`]: draft({ id: 'tpl2' }), [`POST ${BASE}/tpl2/submit`]: draft({ status: 'PENDING' }) });
+      const { server } = setupChannels(impl);
+      const token = tokenOf(await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl1' }))!;
+      expect(errorOf(await server.invoke('nevent_submit_whatsapp_template', { template_id: 'tpl2', confirmed: true, confirmation_token: token })).code).toBe('confirmation_required');
+      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    });
+
+    it('a timeout answers UNKNOWN OUTCOME and points at the template status', async () => {
+      const { impl } = routedFetch({ [`GET ${BASE}/tpl1`]: draft(), [`POST ${submitUrl}`]: () => { throw new Error('timeout'); } });
+      const { server } = setupChannels(impl);
+      const error = errorOf(await previewThenConfirm(server, 'nevent_submit_whatsapp_template', { template_id: 'tpl1' }));
+      expect(error.code).toBe('outcome_unknown');
+      expect(error.message).toContain('PENDING');
+      expect(error.message).toContain('no reintentes a ciegas');
+    });
+
+    it('its description documents the token flow', async () => {
+      const { impl } = routedFetch({});
+      const { server } = setupChannels(impl);
+      expect(server.descriptions['nevent_submit_whatsapp_template']).toContain('confirmation_token');
+      expect(server.descriptions['nevent_submit_whatsapp_template']).toContain('UNKNOWN');
+    });
   });
 });

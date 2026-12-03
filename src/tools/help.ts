@@ -152,10 +152,10 @@ nevent_search_contacts(query) → nevent_list_labels → nevent_manage_labels(ac
 nevent_import_status(view=history) → nevent_import_status(view=status, job_id) while it runs. Rejected rows are downloaded from the admin, not here.
 
 ## 23. "Send a push to everyone with the app"
-nevent_preview_channel_send(kind=push_broadcast) for the audience and whether it is blocked → nevent_send_push(title, message, deeplink | external_url?) WITHOUT confirmed → show the user the recipients and the exact text → only after their yes repeat with confirmed=true. It always reaches the whole app: for a segment use a campaign.
+nevent_preview_channel_send(kind=push_broadcast) for the audience and whether it is blocked → nevent_send_push(title, message, deeplink | external_url?) WITHOUT confirmed → show the user the recipients and the exact text → only after their yes repeat the SAME call with confirmed=true and the confirmation_token of that preview. If it times out the outcome is UNKNOWN: check before retrying. It always reaches the whole app: for a segment use a campaign.
 
 ## 24. "Create a WhatsApp template and get it approved"
-nevent_manage_whatsapp_template(action=create, template_name, language, category, body_text, variable_examples) → a DRAFT, nothing sent → nevent_submit_whatsapp_template(template_id) WITHOUT confirmed, show the text → with the user's yes repeat confirmed=true → later nevent_list_whatsapp_templates(view=get, template_id) to read Meta's answer (APPROVED or REJECTED with the reason).
+nevent_manage_whatsapp_template(action=create, template_name, language, category, body_text, variable_examples) → a DRAFT, nothing sent → nevent_submit_whatsapp_template(template_id) WITHOUT confirmed, show the text → with the user's yes repeat with confirmed=true and the confirmation_token of that preview → later nevent_list_whatsapp_templates(view=get, template_id) to read Meta's answer (APPROVED or REJECTED with the reason).
 
 ## 25. "How much did WhatsApp cost us?"
 nevent_list_whatsapp_templates(view=pricing, start_date, end_date, granularity=MONTHLY) → totals.cost and by_category (what Meta billed, in the account's currency).
@@ -516,13 +516,17 @@ All of them need the Admin or Owner role in the organization (nev-api enforces i
 
 ## Changing and sending
 - nevent_manage_whatsapp_template(action=create|update|delete) — drafts only; nothing goes to Meta. Text templates (optional text header, footer, QUICK_REPLY / URL / PHONE_NUMBER buttons); carousel, media headers, authentication templates and edits of approved templates are done in the admin panel. delete needs confirmed=true
-- nevent_submit_whatsapp_template(template_id, confirmed) — sends a DRAFT to Meta. From then on it cannot be edited or deleted; each message sent with an approved template is billed by Meta (MARKETING the most)
-- nevent_send_push(title, message, deeplink?, external_url?, image_url?, confirmed) — push to EVERY user of the app NOW; no segment, no schedule, no recall. Confirmed only after the user agreed to the exact text and the number of recipients. One broadcast at a time (cooldown, hourly and daily limits); credits are debited per recipient
-- nevent_resend_sms(campaign_id, target=FAILED|UNDELIVERED_STUCK, confirmed) — sends again the undelivered SMS of an EXECUTED or STOPPED campaign; credits are debited again; opted-out people are skipped
-- nevent_review_registrations(action=approve|reject, purchase_ids[1-25], confirmed) — approve issues the tickets free of charge at once; reject closes the registration; neither can be undone and Nevent does not e-mail the person. A reject, or more than one at a time, needs confirmed=true
+- nevent_submit_whatsapp_template(template_id, confirmed, confirmation_token) — sends a DRAFT to Meta. From then on it cannot be edited or deleted; each message sent with an approved template is billed by Meta (MARKETING the most)
+- nevent_send_push(title, message, deeplink?, external_url?, image_url?, confirmed, confirmation_token) — push to EVERY user of the app NOW; no segment, no schedule, no recall. Confirmed only after the user agreed to the exact text and the number of recipients. One broadcast at a time (cooldown, hourly and daily limits); credits are debited per recipient
+- nevent_resend_sms(campaign_id, target=FAILED|UNDELIVERED_STUCK, confirmed, confirmation_token) — sends again the undelivered SMS of an EXECUTED or STOPPED campaign; credits are debited again; opted-out people are skipped
+- nevent_review_registrations(action=approve|reject, purchase_ids[1-25], confirmed) — approve issues the tickets free of charge at once; reject closes the registration; neither can be undone and Nevent does not e-mail the person. A reject, or more than one at a time, needs confirmed=true; every id must be PENDING_APPROVAL right now (one that is not refuses the whole call) and the confirmation lists, per registration, the event, the tickets and the masked attendees
 
 ## How confirmation works
-nevent_send_push, nevent_resend_sms and nevent_submit_whatsapp_template are irreversible: the first call WITHOUT confirmed sends nothing and answers with the audience / template, the content and what would happen; show it to the user. Only after an explicit yes call again with confirmed=true. The audience is counted again on the confirmed call and can differ slightly from the one you showed; the text sent is exactly the one in the confirmed call, so repeat it unchanged. These three tools exist only when the server runs with all operations enabled.
+nevent_send_push, nevent_resend_sms and nevent_submit_whatsapp_template are irreversible and use a two-step preview token:
+1. Call WITHOUT confirmed: nothing is sent; the answer has the audience / counts / template, the content, what would happen and a confirmation_token. Show it to the user.
+2. Only after an explicit yes call AGAIN with the same parameters, confirmed=true and that confirmation_token (valid 10 minutes).
+The token is bound to the user, the organization, the tool, the exact parameters and what was read at preview time (audience size of the push, SMS count, template content). The server reads those again on the confirmed call and, if the token is missing, expired or no longer matches (the audience grew, the template was edited, the text differs), it sends NOTHING and answers a new preview with a new token: show it to the user again. confirmed=true without a token never sends.
+If a send times out or fails at the network / server level the answer is outcome_unknown ("puede que se haya enviado"): it may have gone out. Check nevent_get_campaign_metrics / nevent_preview_channel_send / nevent_list_whatsapp_templates view get before trying again; never retry blindly. These three tools exist only when the server runs with all operations enabled.
 
 ## Costs in short
 - WhatsApp: billed per message by Meta; read what was billed with view=pricing. Sending a template to Meta is free; using it is not

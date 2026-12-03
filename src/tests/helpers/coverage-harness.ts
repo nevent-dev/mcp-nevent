@@ -169,3 +169,23 @@ export function errorOf(result: unknown): { type: string; message: string; code:
   expect((result as { isError?: boolean }).isError).toBe(true);
   return (parse(result) as { error: { type: string; message: string; code: string; param?: string } }).error;
 }
+
+/** The `confirmation_token` a preview answer carries (the error message quotes it), or `undefined`. */
+export function tokenOf(result: unknown): string | undefined {
+  const message = (parse(result) as { error?: { message?: string } }).error?.message ?? '';
+  return /confirmation_token="([^"]+)"/.exec(message)?.[1];
+}
+
+/**
+ * Do what a well-behaved model does: call a send tool without `confirmed`, take the token of the preview
+ * and call again with `confirmed: true` and that token. Returns the result of the second call.
+ */
+export async function previewThenConfirm(
+  server: { invoke: (name: string, params?: Record<string, unknown>) => Promise<unknown> },
+  tool: string,
+  params: Record<string, unknown>
+): Promise<unknown> {
+  const token = tokenOf(await server.invoke(tool, params));
+  expect(token, `the preview of ${tool} must carry a confirmation_token`).toBeTruthy();
+  return server.invoke(tool, { ...params, confirmed: true, confirmation_token: token });
+}

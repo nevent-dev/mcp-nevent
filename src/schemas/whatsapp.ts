@@ -240,6 +240,14 @@ export const SubmitWhatsAppTemplateSchema = {
     .optional()
     .describe(
       'Must be true, and only after the user has explicitly agreed to send THAT named template to Meta for review. ' +
-      'Without it nothing is sent and the tool answers with the template and what submitting means.'
+      'Without it nothing is sent and the tool answers with the template, what submitting means and a confirmation_token.'
+    ),
+  confirmation_token: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .describe(
+      'The confirmation_token returned by the preview (the first call without confirmed), unchanged. Required together with confirmed=true: a confirmed call without it, with an expired one (10 minutes), or whose template content changed since the preview does not send and answers a new preview.'
     ),
 };

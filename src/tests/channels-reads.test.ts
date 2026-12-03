@@ -288,12 +288,23 @@ describe('nevent_list_registrations (READ, personal data masked)', () => {
 describe('nevent_review_registrations (WRITE)', () => {
   const ids = ['a'.repeat(24), 'b'.repeat(24), 'c'.repeat(24)];
   const route = (id: string, action: string) => `POST ${API}/admin/landing-registrations/${id}/${action}`;
+  const PENDING = `GET ${API}/admin/landing-registrations`;
+  /** A pending purchase as nev-api lists it (with data that must never be shown unmasked). */
+  const pendingRow = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    eventId: EVENT_ID,
+    eventName: 'Big Night',
+    state: 'PENDING_APPROVAL',
+    tickets: [{ ticketTypeId: 'tt1', ownerName: 'Ana María', surname: 'García', ownerEmail: 'ana.garcia@example.com', phone: '+34600111222' }, { ticketTypeId: 'tt1', ownerName: 'Luis Pérez', ownerEmail: 'luis@example.com' }],
+    ...extra,
+  });
+  const allPending = { [PENDING]: ids.map((id) => pendingRow(id)) };
 
   it('a single approval needs no confirmation and POSTs /approve; only the ticket count comes back', async () => {
-    const { impl, calls } = routedFetch({ [route(ids[0]!, 'approve')]: [{ id: 'tk1', ownedByEmail: 'ana@example.com' }, { id: 'tk2' }] });
+    const { impl, calls } = routedFetch({ ...allPending, [route(ids[0]!, 'approve')]: [{ id: 'tk1', ownedByEmail: 'ana@example.com' }, { id: 'tk2' }] });
     const { server } = setupChannels(impl);
     const out = parse(await server.invoke('nevent_review_registrations', { action: 'approve', purchase_ids: [ids[0]] })) as Json;
-    expect(calls).toHaveLength(1);
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'POST']);
     expect(out).toMatchObject({ action: 'approve', decided: 1, failed: 0 });
     expect(out.results).toEqual([{ purchase_id: ids[0], status: 'approved', tickets_created: 2 }]);
     expect(JSON.stringify(out)).not.toContain('ana@example.com');
@@ -301,29 +312,30 @@ describe('nevent_review_registrations (WRITE)', () => {
   });
 
   it('a reject always needs confirmed=true and changes nothing without it', async () => {
-    const { impl, calls } = routedFetch({ [route(ids[0]!, 'reject')]: '' });
+    const { impl, calls } = routedFetch({ ...allPending, [route(ids[0]!, 'reject')]: '' });
     const { server } = setupChannels(impl);
     const error = errorOf(await server.invoke('nevent_review_registrations', { action: 'reject', purchase_ids: [ids[0]] }));
     expect(error.code).toBe('confirmation_required');
     expect(error.message).toContain('REJECTED');
-    expect(calls).toHaveLength(0);
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
     const out = parse(await server.invoke('nevent_review_registrations', { action: 'reject', purchase_ids: [ids[0]], confirmed: true })) as Json;
     expect(out.results).toEqual([{ purchase_id: ids[0], status: 'rejected' }]);
-    expect(calls).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 
   it('more than one approval at a time needs confirmed=true; duplicate ids count once', async () => {
-    const { impl, calls } = routedFetch({ [route(ids[0]!, 'approve')]: [], [route(ids[1]!, 'approve')]: [] });
+    const { impl, calls } = routedFetch({ ...allPending, [route(ids[0]!, 'approve')]: [], [route(ids[1]!, 'approve')]: [] });
     const { server } = setupChannels(impl);
     expect(errorOf(await server.invoke('nevent_review_registrations', { action: 'approve', purchase_ids: [ids[0], ids[1]] })).code).toBe('confirmation_required');
-    expect(calls).toHaveLength(0);
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
     const dup = parse(await server.invoke('nevent_review_registrations', { action: 'approve', purchase_ids: [ids[0], ids[0]] })) as Json;
     expect(dup.requested).toBe(1);
-    expect(calls).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 
   it('each one gets its own result: a failure does not undo the others', async () => {
     const { impl } = routedFetch({
+      ...allPending,
       [route(ids[0]!, 'approve')]: [{ id: 't' }],
       [route(ids[1]!, 'approve')]: status(400, { message: 'Purchase is not pending approval. Current state: SUCCEEDED' }),
       [route(ids[2]!, 'approve')]: [{ id: 't' }],
@@ -336,16 +348,57 @@ describe('nevent_review_registrations (WRITE)', () => {
   });
 
   it('a permission or network error stops the rest instead of repeating it', async () => {
-    const { impl, calls } = routedFetch({ [route(ids[0]!, 'approve')]: status(403, { message: 'Forbidden' }) });
+    const { impl, calls } = routedFetch({ ...allPending, [route(ids[0]!, 'approve')]: status(403, { message: 'Forbidden' }) });
     const { server } = setupChannels(impl);
     const error = errorOf(await server.invoke('nevent_review_registrations', { action: 'approve', purchase_ids: ids, confirmed: true }));
     expect(error.code).toBe('forbidden');
     expect(error.message).toContain(`${ids[1]}=not_attempted`);
-    expect(calls).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('the confirmation shows, per id, the event, the ticket count and the masked attendees (never the real data)', async () => {
+    const { impl, calls } = routedFetch(allPending);
+    const { server } = setupChannels(impl);
+    const reject = errorOf(await server.invoke('nevent_review_registrations', { action: 'reject', purchase_ids: [ids[0], ids[1]] }));
+    expect(reject.code).toBe('confirmation_required');
+    for (const id of [ids[0], ids[1]]) expect(reject.message).toContain(String(id));
+    expect(reject.message).toContain('event \\"Big Night\\"');
+    expect(reject.message).toContain('2 ticket(s)');
+    expect(reject.message).toContain('A. M. a***@example.com');
+    expect(reject.message).toContain('L. P. l***@example.com');
+    expect(reject.message).not.toMatch(/ana\.garcia|luis@|García|600111222/);
+    const approve = errorOf(await server.invoke('nevent_review_registrations', { action: 'approve', purchase_ids: ids }));
+    expect(approve.message).toContain('APPROVED at once');
+    expect(approve.message).toContain(ids[2]!);
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+  });
+
+  it('refuses the WHOLE call, before any write, when an id is not pending (decided meanwhile or not found)', async () => {
+    const { impl, calls } = routedFetch({ [PENDING]: [pendingRow(ids[0]!)] });
+    const { server } = setupChannels(impl);
+    for (const args of [
+      { action: 'approve', purchase_ids: [ids[0], ids[1]], confirmed: true },
+      { action: 'reject', purchase_ids: [ids[1]], confirmed: true },
+      { action: 'approve', purchase_ids: [ids[1]] },
+    ] as const) {
+      const error = errorOf(await server.invoke('nevent_review_registrations', { ...args }));
+      expect(error.code).toBe('registration_not_pending');
+      expect(error.message).toContain(ids[1]!);
+      expect(error.message).toContain('NOTHING WAS CHANGED');
+    }
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+    expect(calls.every((c) => c.url.searchParams.get('state') === 'PENDING_APPROVAL')).toBe(true);
+  });
+
+  it('a failure of the pending list stops everything (no write)', async () => {
+    const { impl, calls } = routedFetch({ [PENDING]: status(403, { message: 'Forbidden' }) });
+    const { server } = setupChannels(impl);
+    expect(errorOf(await server.invoke('nevent_review_registrations', { action: 'approve', purchase_ids: [ids[0]] })).code).toBe('forbidden');
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
   });
 
   it('error text that quotes a person is masked', async () => {
-    const { impl } = routedFetch({ [route(ids[0]!, 'approve')]: status(400, { message: 'Ticket type not found for ana@example.com +34 600 111 222' }) });
+    const { impl } = routedFetch({ ...allPending, [route(ids[0]!, 'approve')]: status(400, { message: 'Ticket type not found for ana@example.com +34 600 111 222' }) });
     const { server } = setupChannels(impl);
     const error = errorOf(await server.invoke('nevent_review_registrations', { action: 'approve', purchase_ids: [ids[0]] }));
     expect(error.message).not.toMatch(/ana@example\.com|600 111 222/);

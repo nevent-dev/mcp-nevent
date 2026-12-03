@@ -5,10 +5,16 @@
  *  2. nevent_resend_sms — DELETE class: send again the SMS of a finished campaign that failed or got stuck
  *
  * Both are DELETE class (FULL mode only), never in the bearer-passthrough write allow-list, and need a
- * mandatory confirmation: the first call without `confirmed` sends nothing and answers with the audience,
- * the content and what it costs; `confirmed: true` executes. The numbers shown are read again on the
- * confirmed call, so they are the ones that apply when it goes out. The read-only counterpart is
+ * mandatory confirmation with a preview token (confirmation-token.ts): the first call without `confirmed`
+ * sends nothing and answers with the audience, the content and what it costs, plus a `confirmation_token`
+ * bound to tenant, user, tool, parameters and the facts shown; executing needs `confirmed: true` AND that
+ * token. The facts (audience, counts) are read again on the confirmed call and the token is refused, with a
+ * fresh preview, when anything differs, is missing or older than 10 minutes. The read-only counterpart is
  * `nevent_preview_channel_send` (channel-preview.ts).
+ *
+ * A request that times out or fails at the network / 5xx level answers `outcome_unknown`: it may have gone
+ * out, so the model must check before retrying. The push Idempotency-Key is derived from the token, so a
+ * retried confirmed call with the same token reuses the key and nev-api replays the first answer.
  *
  * ## Endpoints (nev-api CampaignRestController, verified on origin/development)
  *
@@ -31,13 +37,13 @@
  * @module tools/channel-sends
  */
 
-import { randomUUID } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { DataClient } from '../clients/data-client.js';
 import { WriteApi } from '../clients/write-api.js';
 import { ok, err, checkMode } from './helpers.js';
 import { explainError, invalidRequest, asRecord } from './read-support.js';
-import { writeAnnotations, confirmationRequired, auditAction, projectCampaign } from './ops-support.js';
+import { writeAnnotations, confirmationRequired, auditAction, projectCampaign, unknownOutcomeError } from './ops-support.js';
+import { evaluateConfirmation, idempotencyKeyFromToken } from './confirmation-token.js';
 import { projectPushPreview, projectSmsResendPreview } from './channel-projections.js';
 import {
   SendPushSchema,
@@ -64,7 +70,7 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_send_push',
-    'Send a push notification NOW to EVERY user of the organization\'s mobile app. There is no segment, no schedule and no test send: the audience is always the whole app user base and the notification cannot be recalled. It needs confirmed=true after the user explicitly agreed to THIS notification (title, text and number of recipients, which you must tell them): the first call without it sends nothing and returns the audience size, the content and what would happen. Nevent allows one broadcast at a time with a cooldown and hourly / daily limits, and needs enough credits (each recipient is debited): when it is blocked the answer says why and when to retry. Title up to 65 characters, text up to 500, no {{merge tags}}; the tap can open one app screen (deeplink) or one web page (external_url), not both; images must be hosted by Nevent. To count the audience without sending use nevent_preview_channel_send. To push to a segment use a campaign (nevent_create_campaign) instead. Needs the app (Super App) module in the plan. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: notificación push, envío push masivo a toda la app, mensaje a los usuarios de la app (Comunicaciones > Push).',
+    'Send a push notification NOW to EVERY user of the organization\'s mobile app. There is no segment, no schedule and no test send: the audience is always the whole app user base and the notification cannot be recalled. It is a two-step send: FIRST call without confirmed (sends nothing; returns the audience size, the content, what would happen and a confirmation_token), show that to the user, and only after they explicitly agree to THIS notification (title, text and number of recipients) call again with the same parameters, confirmed=true and that confirmation_token (valid 10 minutes; refused with a new preview if the audience or any parameter changed; a confirmed call without a token never sends). If the request times out the outcome is UNKNOWN: check nevent_get_campaign_metrics / nevent_preview_channel_send before retrying, never retry blindly. Nevent allows one broadcast at a time with a cooldown and hourly / daily limits, and needs enough credits (each recipient is debited): when it is blocked the answer says why and when to retry. Title up to 65 characters, text up to 500, no {{merge tags}}; the tap can open one app screen (deeplink) or one web page (external_url), not both; images must be hosted by Nevent. To count the audience without sending use nevent_preview_channel_send. To push to a segment use a campaign (nevent_create_campaign) instead. Needs the app (Super App) module in the plan. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: notificación push, envío push masivo a toda la app, mensaje a los usuarios de la app (Comunicaciones > Push).',
     SendPushSchema,
     writeAnnotations('Send push to all app users', { destructive: true, openWorld: true }),
     async (params) => {
@@ -96,7 +102,15 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
           return err(invalidRequest('NOTHING WAS SENT. The app has no users who can receive a push yet.', 'empty_audience'));
         }
 
-        if (params.confirmed !== true) {
+        const decision = evaluateConfirmation({
+          dataClient,
+          tool: 'nevent_send_push',
+          params: { title: params.title, message: params.message, deeplink: params.deeplink, external_url: params.external_url, image_url: params.image_url },
+          facts: { audience, app: preview['app'] },
+          confirmed: params.confirmed,
+          confirmationToken: params.confirmation_token,
+        });
+        if (decision.status === 'preview') {
           return err(
             confirmationRequired(
               'confirmed',
@@ -113,7 +127,7 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
                 ...(params.external_url !== undefined ? { opens_web_page: params.external_url } : {}),
                 ...(params.image_url !== undefined ? { image: params.image_url } : {}),
               },
-              { stringMax: PUSH_MESSAGE_MAX }
+              { stringMax: PUSH_MESSAGE_MAX, confirmationToken: decision.token, ...(decision.notice !== undefined ? { notice: decision.notice } : {}) }
             )
           );
         }
@@ -125,9 +139,18 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
           ...(params.deeplink !== undefined ? { pushDeeplink: params.deeplink } : {}),
           ...(params.external_url !== undefined ? { pushExternalUrl: params.external_url } : {}),
         };
-        // nev-api requires the key and replays the first answer for a repeated key with the same body.
-        const result = await api.nevApi('POST', '/campaigns/push-broadcasts', body, undefined, { 'Idempotency-Key': `mcp-${randomUUID()}` });
-        const accepted = asRecord(result.data);
+        // nev-api requires the key and replays the first answer for a repeated key with the same body. The key
+        // comes from the confirmation token, so a retry of the same confirmed call reuses it (a model retrying
+        // after a client timeout cannot send a second broadcast).
+        let accepted: Record<string, unknown>;
+        try {
+          const result = await api.nevApi('POST', '/campaigns/push-broadcasts', body, undefined, { 'Idempotency-Key': idempotencyKeyFromToken(decision.token) });
+          accepted = asRecord(result.data);
+        } catch (sendFailure) {
+          const unknown = unknownOutcomeError(sendFailure, 'The push notification', 'nevent_get_campaign_metrics / nevent_preview_channel_send (last broadcast)');
+          if (unknown) return err(unknown);
+          throw sendFailure;
+        }
         auditAction('nevent_send_push', { campaignId: accepted['campaignId'], recipients: accepted['candidateUsers'], status: accepted['status'] });
         return ok({
           done: true,
@@ -147,7 +170,7 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_resend_sms',
-    'Send again the SMS of a FINISHED campaign (EXECUTED or STOPPED) that did not arrive: target FAILED (the operator reported them as failed) or UNDELIVERED_STUCK (they stayed queued for more than an hour). It does not touch the SMS that were delivered. It needs confirmed=true after the user explicitly agreed to resend THAT named campaign\'s SMS (tell them how many): the first call without it sends nothing and returns the campaign, the count and what would happen. Every SMS resent is debited credits again; people who opted out since the original send, without a valid phone number, or already sent to by this campaign in the last 24 hours (a duplicate guard) are skipped, so fewer than the count may go out (the answer says how many were queued and skipped). Resending is not undoable. To see the counts without sending use nevent_preview_channel_send. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: reenviar SMS, SMS fallidos, SMS no entregados, reintentar envío de SMS (Comunicaciones > Campañas > SMS).',
+    'Send again the SMS of a FINISHED campaign (EXECUTED or STOPPED) that did not arrive: target FAILED (the operator reported them as failed) or UNDELIVERED_STUCK (they stayed queued for more than an hour). It does not touch the SMS that were delivered. It is a two-step send: FIRST call without confirmed (sends nothing; returns the campaign, the count, what would happen and a confirmation_token), show that to the user, and only after they explicitly agree to resend THAT named campaign\'s SMS (tell them how many) call again with the same parameters, confirmed=true and that confirmation_token (valid 10 minutes; refused with a new preview if the count or the campaign state changed; a confirmed call without a token never sends). Every SMS resent is debited credits again; people who opted out since the original send, without a valid phone number, or already sent to by this campaign in the last 24 hours (a duplicate guard) are skipped, so fewer than the count may go out (the answer says how many were queued and skipped). Resending is not undoable. If the request times out the outcome is UNKNOWN: check nevent_get_campaign_metrics and nevent_preview_channel_send (sms_resend counts) before retrying, never retry blindly. To see the counts without sending use nevent_preview_channel_send. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: reenviar SMS, SMS fallidos, SMS no entregados, reintentar envío de SMS (Comunicaciones > Campañas > SMS).',
     ResendSmsSchema,
     writeAnnotations('Resend failed SMS', { destructive: true, openWorld: true }),
     async (params) => {
@@ -174,18 +197,34 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
           });
         }
 
-        if (params.confirmed !== true) {
+        const decision = evaluateConfirmation({
+          dataClient,
+          tool: 'nevent_resend_sms',
+          params: { campaign_id: params.campaign_id, target: params.target },
+          facts: { campaign_status: status, target: params.target, count },
+          confirmed: params.confirmed,
+          confirmationToken: params.confirmation_token,
+        });
+        if (decision.status === 'preview') {
           return err(
             confirmationRequired(
               'confirmed',
               'resend_sms',
               `${count} SMS of this campaign are sent AGAIN to real phones and cannot be recalled. Each one is debited credits again (the amount is not shown by the API). People who opted out since, or without a valid phone number, are skipped, so fewer may actually go out.`,
-              { campaign_id: params.campaign_id, campaign: campaign['name'], status, channel: campaign['channel'], target: params.target, sms_to_resend: count, counts }
+              { campaign_id: params.campaign_id, campaign: campaign['name'], status, channel: campaign['channel'], target: params.target, sms_to_resend: count, counts },
+              { confirmationToken: decision.token, ...(decision.notice !== undefined ? { notice: decision.notice } : {}) }
             )
           );
         }
 
-        const result = asRecord((await api.nevApi('POST', `/campaigns/${id}/sms/resend`, { target: params.target })).data);
+        let result: Record<string, unknown>;
+        try {
+          result = asRecord((await api.nevApi('POST', `/campaigns/${id}/sms/resend`, { target: params.target })).data);
+        } catch (sendFailure) {
+          const unknown = unknownOutcomeError(sendFailure, 'The SMS resend', 'nevent_get_campaign_metrics and nevent_preview_channel_send (sms_resend counts)');
+          if (unknown) return err(unknown);
+          throw sendFailure;
+        }
         auditAction('nevent_resend_sms', { campaignId: params.campaign_id, target: params.target, enqueued: result['enqueued'], skipped: result['skipped'] });
         return ok({
           done: true,

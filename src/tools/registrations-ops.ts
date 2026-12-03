@@ -18,6 +18,13 @@
  *  - Approve does not check the capacity or the sales window of the ticket type.
  *  - It cannot be undone through the API.
  *
+ * ## Pre-read before any write
+ *
+ * Every call first re-reads the registrations that are PENDING_APPROVAL now (`GET /admin/landing-registrations`)
+ * and refuses the WHOLE call, before any POST, when one of the ids is not among them (decided meanwhile, never
+ * existed, another tenant). The confirmation of a reject / multi-decision then shows, per id, the event, the
+ * ticket count and the attendees as initials + masked e-mail, so the user agrees to people they have seen.
+ *
  * Classification: WRITE, not DELETE. Nothing is sent to anyone and no money moves; the tickets are free
  * registrations the organizer chose to accept. `openWorldHint` is therefore false. A reject, or a decision on
  * more than one registration at once, still needs `confirmed: true`.
@@ -30,13 +37,29 @@ import type { DataClient } from '../clients/data-client.js';
 import { WriteApi } from '../clients/write-api.js';
 import { NeventApiError } from '../clients/base-client.js';
 import { ok, err, checkMode } from './helpers.js';
-import { explainError, asArray } from './read-support.js';
+import { explainError, asArray, asRecord, invalidRequest } from './read-support.js';
+import { projectRegistration } from './channel-projections.js';
 import { writeAnnotations, confirmationRequired, auditAction } from './ops-support.js';
 import { ReviewRegistrationsSchema, type RegistrationAction } from '../schemas/registrations.js';
 import { maskPiiInString } from '../pii-mask.js';
 
 /** Error codes after which the next registrations would fail the same way: stop instead of retrying. */
 const STOP_ON_CODES = new Set(['forbidden', 'invalid_token', 'rate_limit_exceeded', 'missing_token', 'network_error']);
+
+/** Attendees listed per registration in the confirmation (the rest is counted). */
+const CONFIRMATION_ATTENDEES_MAX = 3;
+
+/** One line per registration for the confirmation: event, ticket count and the attendees as initials + masked e-mail. */
+function registrationLine(row: Record<string, unknown>): string {
+  const attendees = asArray(row['attendees']).map((a) => {
+    const attendee = asRecord(a);
+    return [attendee['name'], attendee['email']].filter((v) => typeof v === 'string').join(' ');
+  });
+  const shown = attendees.slice(0, CONFIRMATION_ATTENDEES_MAX).join('; ');
+  const rest = Number(row['ticket_count'] ?? attendees.length) - Math.min(attendees.length, CONFIRMATION_ATTENDEES_MAX);
+  const event = typeof row['eventName'] === 'string' ? row['eventName'].slice(0, 80) : String(row['eventId'] ?? 'unknown event');
+  return `${String(row['purchase_id'])}: event "${event}", ${String(row['ticket_count'] ?? 0)} ticket(s)${shown ? `, ${shown}` : ''}${rest > 0 ? ` (+${rest} more)` : ''}`;
+}
 
 interface DecisionResult {
   purchase_id: string;
@@ -58,7 +81,7 @@ export function registerRegistrationOpsTools(server: McpServer, dataClient: Data
 
   server.tool(
     'nevent_review_registrations',
-    'Approve or reject registrations that people made from an event\'s landing page and that wait for the organizer\'s approval (get the purchase_id of each from nevent_list_registrations). approve: each registration gets its ticket(s), free of charge and available at once. reject: each registration is closed as FAILED and no ticket is issued. Neither can be undone from here. A reject, and any decision on more than one registration in the same call (up to 25), needs confirmed=true after the user explicitly agreed to THAT decision for THOSE registrations; the first call without it changes nothing. Each registration is decided on its own and gets its own result (a failure does not undo the others). Nevent does not e-mail the person when you approve or reject: tell the user so they can let them know. Only registrations still waiting (PENDING_APPROVAL) can be decided. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: aprobar inscripciones, rechazar inscripciones, registros pendientes de aprobación, solicitudes de acceso al evento (Contenido > Experiencias > Registros).',
+    'Approve or reject registrations that people made from an event\'s landing page and that wait for the organizer\'s approval (get the purchase_id of each from nevent_list_registrations). approve: each registration gets its ticket(s), free of charge and available at once. reject: each registration is closed as FAILED and no ticket is issued. Neither can be undone from here. A reject, and any decision on more than one registration in the same call (up to 25), needs confirmed=true after the user explicitly agreed to THAT decision for THOSE registrations; the first call without it changes nothing. Each registration is decided on its own and gets its own result (a failure does not undo the others). Nevent does not e-mail the person when you approve or reject: tell the user so they can let them know. Only registrations still waiting (PENDING_APPROVAL) can be decided: every id is checked against the pending list before anything is changed, and one that is not pending (or not found) refuses the whole call. The confirmation of a reject or of several decisions shows, per registration, the event, the number of tickets and the attendees as initials and masked e-mail. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: aprobar inscripciones, rechazar inscripciones, registros pendientes de aprobación, solicitudes de acceso al evento (Contenido > Experiencias > Registros).',
     ReviewRegistrationsSchema,
     writeAnnotations('Approve or reject landing registrations', { destructive: true, openWorld: false }),
     async (params) => {
@@ -68,6 +91,26 @@ export function registerRegistrationOpsTools(server: McpServer, dataClient: Data
       const action: RegistrationAction = params.action;
       const ids = [...new Set(params.purchase_ids)];
 
+      // Re-read what is pending NOW and refuse the whole call, before any write, if an id is not (or no longer) among it.
+      let pending: Map<string, Record<string, unknown>>;
+      try {
+        const rows = asArray(await api.nevApiGet('/admin/landing-registrations', { state: 'PENDING_APPROVAL' }));
+        pending = new Map(rows.map((row) => projectRegistration(row)).map((row) => [String(row['purchase_id']), row] as const));
+      } catch (caught) {
+        return err(explainError(caught));
+      }
+      const notPending = ids.filter((id) => !pending.has(id));
+      if (notPending.length > 0) {
+        return err(
+          invalidRequest(
+            `NOTHING WAS CHANGED. ${notPending.length} of the ${ids.length} registration(s) are not waiting for approval right now (already decided, not found, or not of this organization): ${notPending.join(', ')}. ` +
+              'No registration of this call was decided. List the pending ones again with nevent_list_registrations and use only those ids.',
+            'registration_not_pending',
+            'purchase_ids'
+          )
+        );
+      }
+
       if ((action === 'reject' || ids.length > 1) && params.confirmed !== true) {
         return err(
           confirmationRequired(
@@ -76,7 +119,8 @@ export function registerRegistrationOpsTools(server: McpServer, dataClient: Data
             action === 'reject'
               ? `${ids.length} registration(s) are REJECTED: they are closed as failed, no ticket is issued and this cannot be undone from here. Nevent does not tell the person.`
               : `${ids.length} registrations are APPROVED at once: each one gets its ticket(s) free of charge, available immediately, and this cannot be undone from here. Nevent does not tell the people.`,
-            { action, registrations: ids.length, purchase_ids: ids.join(', ') }
+            { action, registrations: ids.length, details: ids.map((id) => registrationLine(pending.get(id)!)) },
+            { stringMax: 400 }
           )
         );
       }
