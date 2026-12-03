@@ -63,10 +63,22 @@ import { ShortUrlClient } from './clients/short-url-client.js';
 import { MediaClient } from './clients/media-client.js';
 import { TemplateClient } from './clients/template-client.js';
 import { applyCallObservability } from './tools/call-observability.js';
+import { applyToolMetadata } from './tools/tool-metadata.js';
 import { createToolCallLogger, applyLoggingToServer, type BearerPrincipalLogContext } from './tools/logging.js';
 import { applyWriteRateLimit, type WriteRateLimiter } from './tools/write-rate-limit.js';
 import { registerHelpTool } from './tools/help.js';
 import { NEVENT_MCP_INSTRUCTIONS } from './server-instructions.js';
+import { PKG_VERSION } from './version.js';
+
+// ---------------------------------------------------------------------------
+// Server identity
+// ---------------------------------------------------------------------------
+
+/** Server icons advertised in `serverInfo.icons` (MCP 2025-11-25). */
+export const SERVER_ICONS = [
+  { src: 'https://nevent.ai/android-chrome-512x512.png', mimeType: 'image/png', sizes: ['512x512'] },
+  { src: 'https://nevent.ai/favicon.svg', mimeType: 'image/svg+xml', sizes: ['any'] },
+];
 
 // ---------------------------------------------------------------------------
 // Server factory
@@ -106,7 +118,7 @@ export interface CreateNeventServerOptions {
   paidMediaClient?: PaidMediaClient;
   /**
    * Pre-configured short URL client for nev-api `/admin/short-url/...` endpoints.
-   * When provided, all 9 short URL tools are registered on the server.
+   * When provided, all 10 short URL tools are registered on the server.
    * When omitted, short URL tools are not registered (backwards-compatible).
    *
    * Requires roles ADMIN | OWNER | SUPERADMIN.
@@ -194,6 +206,103 @@ function applyToolFilter(server: McpServer, toolFilter: (toolName: string) => bo
 }
 
 /**
+ * Resolved dependencies for {@link registerAllTools}. Presence of an optional
+ * dependency is what enables the tool group that needs it.
+ */
+interface ToolRegistrationDeps {
+  dataClient: DataClient;
+  /** Enables tenant, regional, segment, campaign-action, metrics, events, health tools. */
+  neventApiUrl?: string | undefined;
+  /** Enables campaign, template and deliverability read tools. */
+  mongoUri?: string | undefined;
+  /** Enables the 11 paid media tools. */
+  paidMediaClient?: PaidMediaClient | undefined;
+  /** Aggregate used by the tenant tools; built from the other clients when omitted. */
+  sessionClients?: SessionClients | undefined;
+  /** Enables the template operation tools (clone/rename/preview/send-test). */
+  templateClient?: TemplateClient | undefined;
+  /** Enables the 10 short URL tools. */
+  shortUrlClient?: ShortUrlClient | undefined;
+  /** Enables the 3 media library tools. */
+  mediaClient?: MediaClient | undefined;
+}
+
+/**
+ * Registers every Nevent tool group whose dependencies are present.
+ *
+ * Single source of truth for WHICH tools exist: both `createNeventServer`
+ * (real sessions) and `getToolCount` (the `/health`, manifest and discovery
+ * counts) go through here, so the advertised count cannot drift from what is
+ * actually registered.
+ */
+function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
+  const { dataClient, neventApiUrl, mongoUri, paidMediaClient, sessionClients, templateClient, shortUrlClient, mediaClient } = deps;
+
+  // Sprint 1: Analytics + Segmentation — always registered
+  registerAnalyticsTools(server, dataClient);
+
+  // Meta-tool: always registered, no external dependencies
+  registerHelpTool(server);
+
+  // Multi-tenant + nev-api tools — registered when neventApiUrl is provided
+  if (neventApiUrl) {
+    // Build or reuse SessionClients — ensures all clients share token state
+    const sc = sessionClients ?? new SessionClients(
+      dataClient,
+      paidMediaClient ?? new PaidMediaClient({ baseUrl: neventApiUrl, jwtToken: '' }),
+      neventApiUrl
+    );
+
+    // Tenant management (list/switch/reset)
+    registerTenantTools(server, sc, neventApiUrl);
+
+    // Regional settings of the session's own organization (nevent-work#279, L8)
+    registerRegionalContextTools(server, sc, neventApiUrl);
+
+    // Sprint 2: Segment management (list/get/create/update via nev-api)
+    registerSegmentTools(server, dataClient, neventApiUrl);
+
+    // Sprint 2: Campaign actions (create/schedule/quote via nev-api)
+    registerCampaignActionTools(server, dataClient, neventApiUrl);
+
+    // 1.8.0: Campaign performance (metrics/recipients via nev-api)
+    registerCampaignMetricsTools(server, dataClient, neventApiUrl);
+
+    // 1.9.0: Events + sales provenance, campaign deliverability + unsubscribes
+    registerEventTools(server, dataClient, neventApiUrl);
+    registerCampaignHealthTools(server, dataClient, neventApiUrl);
+  }
+
+  // Sprint 2: MongoDB-backed tools — registered when mongoUri is provided
+  if (mongoUri) {
+    // Campaign read tools (list/get/insights from MongoDB)
+    registerCampaignTools(server, mongoUri, dataClient);
+
+    // Email template tools (list/get from MongoDB; create/update/clone/rename/preview/test via nev-api)
+    // templateClient enables the 4 operation tools (clone/rename/preview/send_test).
+    registerTemplateTools(server, mongoUri, dataClient, neventApiUrl, templateClient);
+
+    // Deliverability tools (sending profile + suppressions from MongoDB)
+    registerDeliverabilityTools(server, mongoUri, dataClient, neventApiUrl);
+  }
+
+  // Paid media tools (11 tools)
+  if (paidMediaClient) {
+    registerPaidMediaTools(server, paidMediaClient);
+  }
+
+  // Short URL tools (10 tools)
+  if (shortUrlClient) {
+    registerShortUrlTools(server, shortUrlClient);
+  }
+
+  // Media library tools (3 tools)
+  if (mediaClient) {
+    registerMediaTools(server, mediaClient);
+  }
+}
+
+/**
  * Creates a new McpServer instance and registers all Nevent tools against
  * the supplied `DataClient`.
  *
@@ -212,7 +321,7 @@ function applyToolFilter(server: McpServer, toolFilter: (toolName: string) => bo
  * - Deliverability tools (2 tools): Registered when mongoUri is provided.
  * - Campaign actions (2 tools): Registered when neventApiUrl is provided.
  * - Paid media tools (11 tools): Registered when paidMediaClient is provided.
- * - Short URL tools (9 tools): Registered when shortUrlClient is provided.
+ * - Short URL tools (10 tools): Registered when shortUrlClient is provided.
  * - Media library tools (3 tools): Registered when neventApiUrl is provided.
  *
  * @param options - Server creation options.
@@ -235,9 +344,20 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
   } = options;
 
   const server = new McpServer(
-    { name: 'nevent-mcp', version: '1.0.0' },
+    {
+      name: 'nevent-mcp',
+      version: PKG_VERSION,
+      title: 'Nevent',
+      websiteUrl: 'https://nevent.ai',
+      // Public Nevent mark served by nevent.ai (nev-landing /public).
+      icons: SERVER_ICONS,
+    },
     { instructions: NEVENT_MCP_INSTRUCTIONS }
   );
+
+  // Explicit idempotentHint + top-level title on every tool. Innermost wrapper:
+  // applied before the observability/logging/limit/filter patches below.
+  applyToolMetadata(server);
 
   // ---------------------------------------------------------------------------
   // Per-invocation observability (always on): one `Tool call` log line per
@@ -285,83 +405,22 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
     applyToolFilter(server, toolFilter);
   }
 
-  // Sprint 1: Analytics + Segmentation — always registered
-  registerAnalyticsTools(server, dataClient);
-
-  // Meta-tool: always registered, no external dependencies
-  registerHelpTool(server);
-
-  // Multi-tenant + nev-api tools — registered when neventApiUrl is provided
-  if (neventApiUrl) {
-    // Build or reuse SessionClients — ensures all clients share token state
-    const sc = providedSessionClients ?? new SessionClients(
-      dataClient,
-      paidMediaClient ?? new PaidMediaClient({ baseUrl: neventApiUrl, jwtToken: '' }),
-      neventApiUrl
-    );
-
-    // Tenant management (list/switch/reset)
-    registerTenantTools(server, sc, neventApiUrl);
-
-    // Regional settings of the session's own organization (nevent-work#279, L8)
-    registerRegionalContextTools(server, sc, neventApiUrl);
-
-    // Sprint 2: Segment management (list/get/create/update via nev-api)
-    registerSegmentTools(server, dataClient, neventApiUrl);
-
-    // Sprint 2: Campaign actions (create/schedule/quote via nev-api)
-    registerCampaignActionTools(server, dataClient, neventApiUrl);
-
-    // 1.8.0: Campaign performance (metrics/recipients via nev-api)
-    registerCampaignMetricsTools(server, dataClient, neventApiUrl);
-
-    // 1.9.0: Events + sales provenance, campaign deliverability + unsubscribes
-    registerEventTools(server, dataClient, neventApiUrl);
-    registerCampaignHealthTools(server, dataClient, neventApiUrl);
-  }
-
-  // Sprint 2: MongoDB-backed tools — registered when mongoUri is provided
-  if (mongoUri) {
-    // Campaign read tools (list/get/insights from MongoDB)
-    registerCampaignTools(server, mongoUri, dataClient);
-
-    // Email template tools (list/get from MongoDB; create/update/clone/rename/preview/test via nev-api)
-    // Pass templateClient from SessionClients when available for the 4 new operation tools.
-    const templateClient = providedSessionClients?.templateClient;
-    registerTemplateTools(server, mongoUri, dataClient, neventApiUrl, templateClient);
-
-    // Deliverability tools (sending profile + suppressions from MongoDB)
-    registerDeliverabilityTools(server, mongoUri, dataClient, neventApiUrl);
-  }
-
-  // Paid media tools (11 tools) — registered when paidMediaClient is provided
-  if (paidMediaClient) {
-    registerPaidMediaTools(server, paidMediaClient);
-  }
-
-  // Short URL tools (9 tools) — registered when shortUrlClient is provided
-  // Prefer shortUrlClient from providedSessionClients when available (HTTP mode)
-  const effectiveShortUrlClient = shortUrlClient ?? providedSessionClients?.shortUrlClient;
-  if (effectiveShortUrlClient) {
-    registerShortUrlTools(server, effectiveShortUrlClient);
-  }
-
-  // Media tools (3 tools) — registered when neventApiUrl is provided.
-  // The mediaClient lives on SessionClients (HTTP mode) or is constructed
-  // on-demand in stdio mode from the existing nev-api URL + JWT.
-  // Prefer mediaClient from providedSessionClients when available (HTTP mode).
-  const effectiveMediaClient = providedSessionClients?.mediaClient;
-  if (effectiveMediaClient) {
-    registerMediaTools(server, effectiveMediaClient);
-  } else if (neventApiUrl) {
-    // stdio mode: construct a standalone MediaClient sharing the same JWT as
-    // DataClient (same bearer token — both target nev-api).
-    const standaloneMediaClient = new MediaClient({
-      baseUrl: neventApiUrl,
-      jwtToken: dataClient.getJwtToken(),
-    });
-    registerMediaTools(server, standaloneMediaClient);
-  }
+  registerAllTools(server, {
+    dataClient,
+    neventApiUrl,
+    mongoUri,
+    paidMediaClient,
+    sessionClients: providedSessionClients,
+    // Prefer the clients owned by SessionClients (HTTP mode) when available.
+    templateClient: providedSessionClients?.templateClient,
+    shortUrlClient: shortUrlClient ?? providedSessionClients?.shortUrlClient,
+    // stdio mode: with no SessionClients, media tools share nev-api's URL + JWT.
+    mediaClient:
+      providedSessionClients?.mediaClient ??
+      (neventApiUrl
+        ? new MediaClient({ baseUrl: neventApiUrl, jwtToken: dataClient.getJwtToken() })
+        : undefined),
+  });
 
   return server;
 }
@@ -407,48 +466,23 @@ export function getToolCount(opts: ToolCountOptions): number {
     applyToolFilter(probe, toolFilter);
   }
 
-  // Always registered
-  registerAnalyticsTools(probe, stubDataClient);
-  registerHelpTool(probe);
+  const stubPaidMediaClient = new PaidMediaClient({ baseUrl: 'http://stub', jwtToken: 'stub' });
 
-  if (hasNeventApiUrl) {
-    const stubPaidMediaClient = new PaidMediaClient({ baseUrl: 'http://stub', jwtToken: 'stub' });
-    const stubSessionClients = new SessionClients(stubDataClient, stubPaidMediaClient, 'http://stub');
-    registerTenantTools(probe, stubSessionClients, 'http://stub');
-    registerSegmentTools(probe, stubDataClient, 'http://stub');
-    registerCampaignActionTools(probe, stubDataClient, 'http://stub');
-    registerCampaignMetricsTools(probe, stubDataClient, 'http://stub');
-    registerEventTools(probe, stubDataClient, 'http://stub');
-    registerCampaignHealthTools(probe, stubDataClient, 'http://stub');
-  }
-
-  if (hasMongoUri) {
-    registerCampaignTools(probe, 'mongodb://stub', stubDataClient);
-    // Pass a stub TemplateClient when neventApiUrl is available so that the
-    // 4 operation tools (clone/rename/preview/send_test) are registered in the
-    // count just as they would be in a real HTTP session.
-    const stubTemplateClient = hasNeventApiUrl
-      ? new TemplateClient({ baseUrl: 'http://stub', jwtToken: 'stub' })
-      : undefined;
-    registerTemplateTools(probe, 'mongodb://stub', stubDataClient, hasNeventApiUrl ? 'http://stub' : undefined, stubTemplateClient);
-    registerDeliverabilityTools(probe, 'mongodb://stub', stubDataClient);
-  }
-
-  if (hasPaidMediaClient) {
-    const stubPaidMediaClient = new PaidMediaClient({ baseUrl: 'http://stub', jwtToken: 'stub' });
-    registerPaidMediaTools(probe, stubPaidMediaClient);
-  }
-
-  if (hasShortUrlClient) {
-    const stubShortUrlClient = new ShortUrlClient({ baseUrl: 'http://stub', jwtToken: 'stub' });
-    registerShortUrlTools(probe, stubShortUrlClient);
-  }
-
-  // Media tools: registered when neventApiUrl is provided (same as createNeventServer)
-  if (hasNeventApiUrl) {
-    const stubMediaClient = new MediaClient({ baseUrl: 'http://stub', jwtToken: 'stub' });
-    registerMediaTools(probe, stubMediaClient);
-  }
+  // Same registration path as a real HTTP session (SessionClients provided).
+  registerAllTools(probe, {
+    dataClient: stubDataClient,
+    neventApiUrl: hasNeventApiUrl ? 'http://stub' : undefined,
+    mongoUri: hasMongoUri ? 'mongodb://stub' : undefined,
+    paidMediaClient: hasPaidMediaClient ? stubPaidMediaClient : undefined,
+    sessionClients: hasNeventApiUrl
+      ? new SessionClients(stubDataClient, stubPaidMediaClient, 'http://stub')
+      : undefined,
+    templateClient: hasNeventApiUrl ? new TemplateClient({ baseUrl: 'http://stub', jwtToken: 'stub' }) : undefined,
+    shortUrlClient: hasShortUrlClient
+      ? new ShortUrlClient({ baseUrl: 'http://stub', jwtToken: 'stub' })
+      : undefined,
+    mediaClient: hasNeventApiUrl ? new MediaClient({ baseUrl: 'http://stub', jwtToken: 'stub' }) : undefined,
+  });
 
   // Access the SDK's internal tool registry via the known private field.
   // The MCP SDK (v1.x) stores registered tools in `_registeredTools`.

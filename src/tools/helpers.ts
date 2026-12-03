@@ -17,13 +17,56 @@ import { guidanceForCode, appendPermissionGuidance } from '../clients/permission
 // MCP response builders
 // ---------------------------------------------------------------------------
 
+/** Env var with the max characters of a successful tool response (`0` disables the cap). */
+export const MAX_RESPONSE_CHARS_ENV = 'MCP_MAX_RESPONSE_CHARS';
+/** Default cap: roughly 20k tokens (80k chars), enough for any normal list/detail answer. */
+export const DEFAULT_MAX_RESPONSE_CHARS = 80_000;
+/** Cap for tools whose whole purpose is returning one large document (a template). */
+export const DOCUMENT_MAX_RESPONSE_CHARS = 200_000;
+
+/** Generic advice appended to a truncated response. */
+const DEFAULT_TRUNCATION_HINT =
+  'To get the rest, repeat the call with narrower filters (a shorter date range, a smaller limit or page size, ' +
+  'a specific id) or ask for fewer fields. Do not treat the data above as complete.';
+
+/**
+ * Reads the response cap from `MCP_MAX_RESPONSE_CHARS` at call time.
+ * `0` disables the cap; blank, non-numeric or negative values use the default.
+ */
+export function getMaxResponseChars(): number {
+  const raw = (process.env[MAX_RESPONSE_CHARS_ENV] ?? '').trim();
+  if (raw === '') return DEFAULT_MAX_RESPONSE_CHARS;
+  if (!/^\d{1,9}$/.test(raw)) return DEFAULT_MAX_RESPONSE_CHARS;
+  return Number(raw);
+}
+
+/** Options for {@link ok}. */
+export interface OkOptions {
+  /**
+   * Tool-specific advice on how to obtain the omitted part, shown when the
+   * response is truncated (replaces the generic advice).
+   */
+  hint?: string;
+  /**
+   * For tools that return one whole document: the cap is raised to at least
+   * this many characters. `MCP_MAX_RESPONSE_CHARS=0` still disables the cap.
+   */
+  documentCap?: number;
+}
+
 /**
  * Wrap a result object as an MCP text content block.
  *
  * Every MCP tool response must be serialised to JSON text.
  * Use this for successful responses.
  *
- * @param result - The result object to serialise.
+ * Responses longer than the cap (`MCP_MAX_RESPONSE_CHARS`, default 80,000
+ * characters) are cut and end with a `[TRUNCATED ...]` note that says how much
+ * was omitted and how to get the rest, so a broad query cannot flood the
+ * model's context and the model knows the data is incomplete.
+ *
+ * @param result  - The result object to serialise.
+ * @param options - Optional truncation hint / document cap.
  * @returns An MCP content block with `type: "text"`.
  *
  * @example
@@ -31,12 +74,24 @@ import { guidanceForCode, appendPermissionGuidance } from '../clients/permission
  * return ok({ campaigns, count: campaigns.length });
  * ```
  */
-export function ok(result: unknown): { content: Array<{ type: 'text'; text: string }> } {
+export function ok(result: unknown, options: OkOptions = {}): { content: Array<{ type: 'text'; text: string }> } {
   // No indentation — saves LLM tokens on large responses.
   // Errors still use pretty-print (see err()) to aid human debugging.
-  return {
-    content: [{ type: 'text', text: JSON.stringify(result) }],
-  };
+  const text = JSON.stringify(result);
+  const configured = getMaxResponseChars();
+  const cap = configured === 0 ? Infinity : Math.max(configured, options.documentCap ?? 0);
+  if (text.length <= cap) {
+    return { content: [{ type: 'text', text }] };
+  }
+
+  let cut = text.slice(0, cap);
+  // Never end on half of a surrogate pair.
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  const note =
+    `\n\n[TRUNCATED: showing the first ${cut.length} of ${text.length} characters (limit ${cap}). ` +
+    `${options.hint ?? DEFAULT_TRUNCATION_HINT}]`;
+  return { content: [{ type: 'text', text: cut + note }] };
 }
 
 /**

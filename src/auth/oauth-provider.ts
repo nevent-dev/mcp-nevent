@@ -51,7 +51,7 @@ import type {
   RefreshTokenDocument,
 } from './oauth-stores.js';
 import { TokenService } from './token-service.js';
-import { renderLoginPage } from './login-page.js';
+import { renderLoginPage, resolveLoginLocale, type LoginPageParams } from './login-page.js';
 import { isReadOnlyClient } from '../config/client-restrictions.js';
 
 // ---------------------------------------------------------------------------
@@ -282,6 +282,18 @@ export interface NeventOAuthProviderOptions {
 }
 
 /**
+ * Sends the login page in the language the browser asks for
+ * (`Accept-Language`, Spanish by default).
+ */
+function sendLoginPage(res: Response, params: Omit<LoginPageParams, 'locale'>): void {
+  const locale = resolveLoginLocale(res.req?.headers['accept-language']);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Language', locale);
+  res.setHeader('Vary', 'Accept-Language');
+  res.send(renderLoginPage({ ...params, locale }));
+}
+
+/**
  * Nevent MCP OAuth 2.1 provider.
  *
  * Implements `OAuthServerProvider` from `@modelcontextprotocol/sdk`. The SDK's
@@ -342,20 +354,17 @@ export class NeventOAuthProvider implements OAuthServerProvider {
     params: AuthorizationParams,
     res: Response
   ): Promise<void> {
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.send(
-      renderLoginPage({
-        clientId: client.client_id,
-        redirectUri: params.redirectUri,
-        responseType: 'code',
-        codeChallenge: params.codeChallenge,
-        codeChallengeMethod: 'S256',
-        scope: params.scopes?.join(' ') ?? '',
-        state: params.state ?? '',
-        resource: params.resource?.toString() ?? '',
-        clientName: client.client_name ?? undefined,
-      })
-    );
+    sendLoginPage(res, {
+      clientId: client.client_id,
+      redirectUri: params.redirectUri,
+      responseType: 'code',
+      codeChallenge: params.codeChallenge,
+      codeChallengeMethod: 'S256',
+      scope: params.scopes?.join(' ') ?? '',
+      state: params.state ?? '',
+      resource: params.resource?.toString() ?? '',
+      clientName: client.client_name ?? undefined,
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -431,21 +440,18 @@ export class NeventOAuthProvider implements OAuthServerProvider {
 
     // Basic input validation
     if (!email || !password) {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(
-        renderLoginPage({
-          clientId: client_id,
-          redirectUri: redirect_uri,
-          responseType: 'code',
-          codeChallenge: code_challenge,
-          codeChallengeMethod: code_challenge_method,
-          scope,
-          state,
-          resource,
-          errorMessage: 'Email and password are required.',
-          clientName: client.client_name ?? undefined,
-        })
-      );
+      sendLoginPage(res, {
+        clientId: client_id,
+        redirectUri: redirect_uri,
+        responseType: 'code',
+        codeChallenge: code_challenge,
+        codeChallengeMethod: code_challenge_method,
+        scope,
+        state,
+        resource,
+        errorCode: 'missing_credentials',
+        clientName: client.client_name ?? undefined,
+      });
       return;
     }
 
@@ -459,22 +465,19 @@ export class NeventOAuthProvider implements OAuthServerProvider {
     if (!authResult) {
       // Use a generic error message — do not distinguish user-not-found from
       // wrong-password to avoid user enumeration (security best practice).
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(
-        renderLoginPage({
-          clientId: client_id,
-          redirectUri: redirect_uri,
-          responseType: 'code',
-          codeChallenge: code_challenge,
-          codeChallengeMethod: code_challenge_method,
-          scope,
-          state,
-          resource,
-          errorMessage: 'Invalid email or password. If you do not have a Nevent account, register below.',
-          showRegisterPrompt: true,
-          clientName: client.client_name ?? undefined,
-        })
-      );
+      sendLoginPage(res, {
+        clientId: client_id,
+        redirectUri: redirect_uri,
+        responseType: 'code',
+        codeChallenge: code_challenge,
+        codeChallengeMethod: code_challenge_method,
+        scope,
+        state,
+        resource,
+        errorCode: 'invalid_credentials',
+        showRegisterPrompt: true,
+        clientName: client.client_name ?? undefined,
+      });
       return;
     }
 

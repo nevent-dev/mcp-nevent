@@ -14,6 +14,7 @@
  */
 
 import { z } from 'zod';
+import { ResponseFormatSchema } from './response-format.js';
 
 // ---------------------------------------------------------------------------
 // Shared enums
@@ -108,6 +109,9 @@ export const GetCampaignSchema = {
       'The campaign Identifier. ' +
         'Use nevent_list_campaigns to discover valid campaign IDs.'
     ),
+
+  /** Concise omits the email body and the tracked link list. */
+  response_format: ResponseFormatSchema,
 };
 
 /**

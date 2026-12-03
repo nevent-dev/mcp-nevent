@@ -17,13 +17,14 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 ## Tool categories
 - **Analytics (9 tools):** nevent_analytics_capabilities → nevent_analytics_table_schema → nevent_analytics_query | nevent_analytics_filter_values | nevent_campaign_report | nevent_segmentation_criteria | nevent_segment_preview | nevent_segment_execute | nevent_dimension_values
 - **Segments (4 tools):** nevent_list_segments | nevent_get_segment | nevent_create_segment | nevent_update_segment
-- **Campaigns (5 tools):** nevent_list_campaigns | nevent_get_campaign | nevent_get_campaign_insights | nevent_create_campaign | nevent_schedule_campaign
+- **Campaigns (8 tools):** nevent_list_campaigns | nevent_get_campaign | nevent_get_campaign_insights | nevent_get_campaign_metrics | nevent_list_campaign_recipients | nevent_create_campaign | nevent_quote_campaign | nevent_schedule_campaign
 - **Campaign health (2 tools):** nevent_get_campaign_deliverability | nevent_get_campaign_unsubscribes
 - **Events (2 tools):** nevent_list_events | nevent_event_sales_provenance
 - **Templates (8 tools):** nevent_list_templates | nevent_get_template | nevent_create_template | nevent_update_template | nevent_clone_template | nevent_rename_template | nevent_preview_template | nevent_send_test_template
 - **Deliverability (2 tools):** nevent_get_sending_profile | nevent_get_suppressions_summary
 - **Paid Media (11 tools):** nevent_paid_ads_status | nevent_paid_ads_health | nevent_list_paid_campaigns | nevent_get_paid_campaign_insights | nevent_paid_attribution | nevent_list_paid_ad_groups | nevent_get_paid_ad_group_comparative_stats | nevent_get_paid_ad_group_targeting | nevent_list_paid_ads | nevent_get_paid_ad_creative | nevent_get_paid_ad_group_insights
-- **Short URLs (9 tools):** nevent_list_short_urls | nevent_get_short_url | nevent_get_short_url_metrics | nevent_get_short_url_campaign_metrics | nevent_get_short_url_clicks | nevent_list_short_url_user_links | nevent_create_short_url | nevent_update_short_url | nevent_create_bulk_user_short_urls
+- **Short URLs (10 tools):** nevent_list_short_urls | nevent_get_short_url | nevent_get_short_url_metrics | nevent_get_short_url_campaign_metrics | nevent_get_short_url_clicks | nevent_list_short_url_user_links | nevent_list_short_url_destinations | nevent_create_short_url | nevent_update_short_url | nevent_create_bulk_user_short_urls
+- **Media library (3 tools):** nevent_list_images | nevent_upload_image | nevent_delete_image
 - **Multi-tenant (3 tools):** nevent_list_tenants | nevent_switch_tenant | nevent_reset_tenant
 - **Regional settings (1 tool):** nevent_get_regional_settings — currency, time zone, country and language of the organization in session; format amounts and dates with them when in_use is true
 - **Help (1 tool):** nevent_help
@@ -37,14 +38,15 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 ## Common workflows
 1. **"How are my paid ads doing?"** → nevent_paid_ads_status → nevent_paid_ads_health → nevent_list_paid_campaigns → nevent_get_paid_campaign_insights → nevent_paid_attribution
 2. **"Build a segment"** → nevent_segmentation_criteria → nevent_dimension_values (for values) → nevent_segment_preview → nevent_create_segment
-3. **"Email campaign performance"** → nevent_list_campaigns(channel=EMAIL) → nevent_get_campaign_insights OR nevent_campaign_report
+3. **"Email campaign performance"** → nevent_list_campaigns(channel=EMAIL) → nevent_get_campaign_metrics (sends, opens, clicks, bounces; nevent_list_campaign_recipients for per-contact detail) OR nevent_get_campaign_insights OR nevent_campaign_report
 4. **"Compare data across tenants"** → nevent_list_tenants → nevent_switch_tenant → [query] → nevent_reset_tenant
 5. **"What data is available?"** → nevent_analytics_capabilities → nevent_analytics_table_schema → nevent_analytics_query
 6. **"Campaign link CTR"** → nevent_list_short_urls → nevent_get_short_url_campaign_metrics
 7. **"Create per-user tracking links"** → nevent_create_short_url → nevent_create_bulk_user_short_urls → nevent_get_short_url_campaign_metrics
 8. **"Where do an event's sales come from?"** → nevent_list_events → nevent_event_sales_provenance(view=overview, then summary/daily/campaigns)
 9. **"Why did this campaign bounce or lose subscribers?"** → nevent_get_campaign_deliverability / nevent_get_campaign_unsubscribes
-10. **"Send this campaign as another of our senders"** → nevent_get_sending_profile (senders: selectable ones and the default) → nevent_create_campaign(sender_identity_id=...); without sender_identity_id the campaign uses the default sender
+10. **"How much will this send cost / who will receive it?"** → nevent_create_campaign (draft) → nevent_quote_campaign (cost + audience, sends nothing) → show the quote to the user → nevent_schedule_campaign only after the user confirms
+11. **"Send this campaign as another of our senders"** → nevent_get_sending_profile (senders: selectable ones and the default) → nevent_create_campaign(sender_identity_id=...); without sender_identity_id the campaign uses the default sender
 
 ## MANDATORY: Analytics query rules
 - ALWAYS call nevent_analytics_table_schema BEFORE querying to discover exact field names. NEVER guess.

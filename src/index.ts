@@ -92,7 +92,10 @@
  * | MCP_JWT_SECRET         | Yes (http, oauth mode only)             | —                          | JWT signing key for locally-issued MCP access tokens |
  * | MONGODB_URI            | Yes (http, oauth mode) / No (bearer-passthrough) | —                | MongoDB connection URI (OAuth store in oauth mode; optionally enables Mongo-backed READ tools in bearer-passthrough) |
  * | NEVENT_API_URL         | No (http)                               | https://api.nevent.es      | nev-api URL for auth + tenant endpoints |
- * | MCP_ALLOWED_ORIGINS    | No (http)                               | * (all)                    | Comma-separated allowed CORS origins |
+ * | MCP_ALLOWED_ORIGINS    | No (http, oauth mode)                   | claude.ai, chatgpt.com, own origin | Comma-separated browser origins allowed (403 otherwise; requests without Origin are never rejected); `*` disables. In bearer-passthrough: CORS allowlist, off when unset |
+ * | MCP_SESSION_IDLE_TTL_MINUTES | No (http, oauth mode)             | 30                         | Idle time after which a session is closed; unknown/expired session id -> HTTP 404 |
+ * | MCP_OAUTH_WRITES_PER_HOUR | No (http, oauth mode)                | 60                         | Max write calls per user+tenant per hour (0 disables); READ is never limited |
+ * | MCP_MAX_RESPONSE_CHARS | No                                      | 80000                      | Max characters of a tool response before it is truncated with a note (0 disables) |
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';

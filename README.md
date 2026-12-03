@@ -7,7 +7,7 @@
 [![Help Center](https://img.shields.io/badge/docs-help.nevent.ai-8B5CF6)](https://help.nevent.ai/en/nevent-ai/)
 [![smithery badge](https://smithery.ai/badge/samuel-fraga/nevent-mcp)](https://smithery.ai/servers/samuel-fraga/nevent-mcp)
 
-Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 63 tools across 10 groups (analytics, segmentation, campaigns, templates, deliverability, paid media, short URLs, media library, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
+Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 64 tools across 10 groups (analytics, segmentation, campaigns, templates, deliverability, paid media, short URLs, media library, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
 
 📚 **Full documentation:** **<https://help.nevent.ai/en/nevent-ai/>**
 
@@ -117,7 +117,7 @@ Add to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claud
 | Overview, transports and architecture | <https://help.nevent.ai/en/nevent-ai/developers/> |
 | Local installation and env vars | <https://help.nevent.ai/en/nevent-ai/developers/local-installation/> |
 | Multi-tenant model | <https://help.nevent.ai/en/nevent-ai/developers/multi-tenant/> |
-| Reference of all 63 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
+| Reference of all 64 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
 | Troubleshooting and error codes | <https://help.nevent.ai/en/nevent-ai/developers/troubleshooting/> |
 
 ---
@@ -141,6 +141,21 @@ LLM (Claude / ChatGPT / Cursor / …)
 **Hosted mode** uses OAuth 2.1: the MCP server issues short-lived JWT tokens after validating your Nevent credentials. Each session is isolated — no shared service accounts.
 
 ---
+
+## Runtime settings of the OAuth HTTP server
+
+All optional. With none of them set the defaults below apply and are safe for production.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MCP_ALLOWED_ORIGINS` | claude.ai, claude.com, chatgpt.com, chat.openai.com + the server's own origin (+ `localhost`/`127.0.0.1` when `NODE_ENV` is not `production`) | Comma-separated browser origins allowed to call the server. A request **with** an `Origin` header that is not listed gets `403`; a request **without** one (server-to-server: the claude.ai and ChatGPT backends, helpbot, CLI clients) is never rejected. Setting it **replaces** the default list (the server's own origin is always kept). Entries are exact origins (`https://app.example.com`) or wildcard subdomains (`https://*.example.com`, not the bare apex); `*` disables the check. CORS reflects only an allowed origin. `/.well-known/*` metadata stays CORS-open. |
+| `MCP_SESSION_IDLE_TTL_MINUTES` | `30` | A session is closed after this many minutes **without any request** (every request renews it). A request with an unknown or expired `Mcp-Session-Id` gets HTTP `404` so the client re-initialises; a request with no session id that is not `initialize` gets `400`. |
+| `MCP_OAUTH_WRITES_PER_HOUR` | `60` | Max write/delete tool calls per user and organization per hour, across all of the user's sessions (in memory, per instance). Beyond it a write returns a `write_rate_limit_exceeded` tool error that says nothing was executed; read tools are never limited. `0` disables the limit. An invalid value falls back to `60`. |
+| `MCP_MAX_RESPONSE_CHARS` | `80000` | Max characters of a tool response. Longer responses are cut and end with a `[TRUNCATED ...]` note telling the model how to get the rest. Whole-document tools (`nevent_get_template`, `nevent_get_campaign`) use at least 200000. `0` disables the cap. |
+
+`nevent_get_template` and `nevent_get_campaign` also accept an optional `response_format` (`concise` | `detailed`, default `detailed`): `concise` omits the HTML/MJML/email body and reports their sizes.
+
+The login page is shown in Spanish by default and in English when the browser's `Accept-Language` prefers it.
 
 ## Restricting OAuth clients (self-hosted HTTP)
 

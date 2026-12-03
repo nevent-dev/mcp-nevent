@@ -1,7 +1,7 @@
 /**
  * TypeScript types mirroring the Java Short URL DTOs.
  *
- * These types are used by `ShortUrlClient` and the 9 short URL MCP tools.
+ * These types are used by `ShortUrlClient` and the 10 short URL MCP tools.
  * They map directly to the Java classes in:
  *   es.nevent.api.model.shorturl.dto.*
  *

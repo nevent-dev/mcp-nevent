@@ -14,6 +14,8 @@
  *   password, unknown user).
  * - An optional `registerMessage` is shown when the user does not exist in
  *   Nevent — directing them to admin.nevent.es to create an account.
+ * - Localised: Spanish by default; English when the browser's `Accept-Language`
+ *   prefers it (see `resolveLoginLocale`). Same form fields and flow in both.
  * - Branded to match admin.nevent.es visual identity:
  *   - Primary: #2c1dd0, Secondary: #975cf8
  *   - Gradient: linear-gradient(45deg, #2c1dd0, #975cf8)
@@ -44,9 +46,14 @@ export interface LoginPageParams {
   resource?: string;
   /**
    * Optional error message to display (e.g., "Invalid email or password").
-   * When set, an error banner is rendered above the form.
+   * When set, an error banner is rendered above the form. Prefer
+   * `errorCode`, which is shown in the page language.
    */
   errorMessage?: string;
+  /** Localised error to display; takes precedence over `errorMessage`. */
+  errorCode?: LoginErrorCode;
+  /** Page language. Defaults to Spanish; use `resolveLoginLocale(req.headers['accept-language'])`. */
+  locale?: LoginLocale;
   /**
    * When `true`, shows a "Register at admin.nevent.es" callout instead of
    * (or alongside) the login form. Set this when the provided email does not
@@ -61,6 +68,105 @@ export interface LoginPageParams {
    */
   clientName?: string;
 }
+
+// ---------------------------------------------------------------------------
+// Localisation (es / en)
+// ---------------------------------------------------------------------------
+
+/** Languages the login page is available in. */
+export type LoginLocale = 'es' | 'en';
+
+/** Default language: Nevent's promoters are mostly Spanish-speaking. */
+export const DEFAULT_LOGIN_LOCALE: LoginLocale = 'es';
+
+/**
+ * Picks the page language from an `Accept-Language` header value.
+ *
+ * Takes the supported language (`es`, `en`) with the highest q-value; ties go
+ * to the one listed first. A missing header, or one that lists neither
+ * language (e.g. `fr-FR,de`), yields the Spanish default.
+ *
+ * @example
+ * resolveLoginLocale('en-US,en;q=0.9,es;q=0.8') // 'en'
+ * resolveLoginLocale('es-ES,es;q=0.9')          // 'es'
+ * resolveLoginLocale(undefined)                  // 'es'
+ */
+export function resolveLoginLocale(acceptLanguage: string | undefined): LoginLocale {
+  if (!acceptLanguage) return DEFAULT_LOGIN_LOCALE;
+  let best: { locale: LoginLocale; q: number } | undefined;
+  for (const part of acceptLanguage.split(',')) {
+    const [tag = '', ...params] = part.trim().split(';');
+    const primary = tag.trim().toLowerCase().split('-')[0];
+    if (primary !== 'es' && primary !== 'en') continue;
+    const qParam = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
+    const q = qParam ? Number(qParam.slice(2)) : 1;
+    if (!Number.isFinite(q) || q <= 0) continue;
+    if (!best || q > best.q) best = { locale: primary, q };
+  }
+  return best?.locale ?? DEFAULT_LOGIN_LOCALE;
+}
+
+/** Every user-visible string of the page. */
+interface LoginStrings {
+  titleSso: string;
+  titleConnect: (client: string) => string;
+  subtitle: string;
+  emailLabel: string;
+  emailPlaceholder: string;
+  passwordLabel: string;
+  submit: string;
+  notRegisteredBefore: string;
+  notRegisteredLink: string;
+  notRegisteredAfter: string;
+  footerPrompt: string;
+  footerLink: string;
+}
+
+const STRINGS: Record<LoginLocale, LoginStrings> = {
+  es: {
+    titleSso: 'Inicio de sesión',
+    titleConnect: (client) => `Conectar Nevent con ${client}`,
+    subtitle: 'Inicia sesión con tu cuenta de Nevent',
+    emailLabel: 'Correo electrónico',
+    emailPlaceholder: 'tu@empresa.com',
+    passwordLabel: 'Contraseña',
+    submit: 'Iniciar sesión',
+    notRegisteredBefore: 'Este correo no está registrado en Nevent. Por favor, ',
+    notRegisteredLink: 'crea una cuenta en admin.nevent.es',
+    notRegisteredAfter: ' e inténtalo de nuevo.',
+    footerPrompt: '¿No tienes cuenta?',
+    footerLink: 'Regístrate en admin.nevent.es',
+  },
+  en: {
+    titleSso: 'Single Sign-On',
+    titleConnect: (client) => `Connect Nevent with ${client}`,
+    subtitle: 'Sign in with your Nevent account',
+    emailLabel: 'Email address',
+    emailPlaceholder: 'you@company.com',
+    passwordLabel: 'Password',
+    submit: 'Sign in',
+    notRegisteredBefore: 'This email is not registered in Nevent. Please ',
+    notRegisteredLink: 'create an account at admin.nevent.es',
+    notRegisteredAfter: ' and try again.',
+    footerPrompt: "Don't have an account?",
+    footerLink: 'Register at admin.nevent.es',
+  },
+};
+
+/** Error messages the OAuth provider can ask the page to show. */
+export type LoginErrorCode = 'missing_credentials' | 'invalid_credentials';
+
+const ERROR_MESSAGES: Record<LoginLocale, Record<LoginErrorCode, string>> = {
+  es: {
+    missing_credentials: 'El correo y la contraseña son obligatorios.',
+    invalid_credentials:
+      'Correo o contraseña incorrectos. Si no tienes cuenta de Nevent, regístrate más abajo.',
+  },
+  en: {
+    missing_credentials: 'Email and password are required.',
+    invalid_credentials: 'Invalid email or password. If you do not have a Nevent account, register below.',
+  },
+};
 
 // ---------------------------------------------------------------------------
 // Client icon helpers
@@ -153,20 +259,26 @@ export function renderLoginPage(params: LoginPageParams): string {
     state = '',
     resource = '',
     errorMessage,
+    errorCode,
     showRegisterPrompt,
     clientName,
+    locale = DEFAULT_LOGIN_LOCALE,
   } = params;
+  const t = STRINGS[locale];
 
   // Escape HTML entities to prevent XSS through query parameters
   const esc = (s: string): string =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
 
   // ---- Title logic --------------------------------------------------------
   // Use client name when available, fall back to generic "Single Sign-On"
   const escapedClientName = clientName ? esc(clientName) : '';
-  const pageTitle = escapedClientName
-    ? `Connect Nevent with ${escapedClientName}`
-    : 'Single Sign-On';
+  const pageTitle = escapedClientName ? esc(t.titleConnect(clientName ?? '')) : esc(t.titleSso);
 
   // ---- Header section (logos + connector) ---------------------------------
   const logoSection = escapedClientName
@@ -196,7 +308,8 @@ export function renderLoginPage(params: LoginPageParams): string {
     </div>`;
 
   // ---- Alert banners ------------------------------------------------------
-  const errorBanner = errorMessage
+  const shownError = errorCode ? ERROR_MESSAGES[locale][errorCode] : errorMessage;
+  const errorBanner = shownError
     ? `
     <div class="alert alert-error">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -204,7 +317,7 @@ export function renderLoginPage(params: LoginPageParams): string {
         <line x1="12" y1="8" x2="12" y2="12"/>
         <line x1="12" y1="16" x2="12.01" y2="16"/>
       </svg>
-      <span>${esc(errorMessage)}</span>
+      <span>${esc(shownError)}</span>
     </div>`
     : '';
 
@@ -217,15 +330,13 @@ export function renderLoginPage(params: LoginPageParams): string {
         <line x1="12" y1="16" x2="12.01" y2="16"/>
       </svg>
       <span>
-        This email is not registered in Nevent.
-        Please <a href="https://admin.nevent.es" target="_blank" rel="noopener noreferrer">create an account at admin.nevent.es</a>
-        and try again.
+        ${esc(t.notRegisteredBefore)}<a href="https://admin.nevent.es" target="_blank" rel="noopener noreferrer">${esc(t.notRegisteredLink)}</a>${esc(t.notRegisteredAfter)}
       </span>
     </div>`
     : '';
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${locale}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -514,7 +625,7 @@ export function renderLoginPage(params: LoginPageParams): string {
     <!-- Title -->
     <div class="heading">
       <h1>${pageTitle}</h1>
-      <p class="subtitle">Sign in with your Nevent account</p>
+      <p class="subtitle">${esc(t.subtitle)}</p>
     </div>
 
     ${errorBanner}
@@ -533,7 +644,7 @@ export function renderLoginPage(params: LoginPageParams): string {
 
       <!-- Email field -->
       <div class="field">
-        <label for="email">Email address</label>
+        <label for="email">${esc(t.emailLabel)}</label>
         <div class="input-wrap">
           <span class="input-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -545,7 +656,7 @@ export function renderLoginPage(params: LoginPageParams): string {
             type="email"
             id="email"
             name="email"
-            placeholder="you@company.com"
+            placeholder="${esc(t.emailPlaceholder)}"
             required
             autocomplete="email"
           />
@@ -554,7 +665,7 @@ export function renderLoginPage(params: LoginPageParams): string {
 
       <!-- Password field -->
       <div class="field">
-        <label for="password">Password</label>
+        <label for="password">${esc(t.passwordLabel)}</label>
         <div class="input-wrap">
           <span class="input-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -573,12 +684,12 @@ export function renderLoginPage(params: LoginPageParams): string {
         </div>
       </div>
 
-      <button type="submit" class="btn">Sign in</button>
+      <button type="submit" class="btn">${esc(t.submit)}</button>
     </form>
 
     <p class="footer-note">
-      Don&apos;t have an account?
-      <a href="https://admin.nevent.es" target="_blank" rel="noopener noreferrer">Register at admin.nevent.es</a>
+      ${esc(t.footerPrompt)}
+      <a href="https://admin.nevent.es" target="_blank" rel="noopener noreferrer">${esc(t.footerLink)}</a>
     </p>
 
   </div>

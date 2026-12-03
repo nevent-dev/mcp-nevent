@@ -66,7 +66,7 @@ const WRITE_ANNOTATIONS_BASE = {
 // ---------------------------------------------------------------------------
 
 /**
- * Register all 9 short URL MCP tools on the MCP server.
+ * Register all 10 short URL MCP tools on the MCP server.
  *
  * Call this once during server initialisation after the `ShortUrlClient` is
  * created. The function is a no-op if called without a valid `shortUrlClient`.
