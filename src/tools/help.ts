@@ -35,6 +35,7 @@ Available topics:
 - **contacts** — Contact search, contact detail views and fan statistics guide
 - **audience** — Audience reach, custom fields, labels, contact edits, segment maintenance and import status guide
 - **actions** — Tools that change things (campaign actions, event lifecycle, invitations, tickets, coupons, assistant content): confirmation rules and what each one does
+- **channels** — WhatsApp templates and cost, push to the whole app, SMS resend, newsletter figures, landing registrations and the e-mail sending setup: what each tool does, what it costs and when it asks for confirmation
 
 Call nevent_help with topic="<name>" for detailed guidance on any category.
 
@@ -62,6 +63,13 @@ Users speak in the names of the admin panel (Spanish or English). Map them like 
 | Invitaciones / entradas de cortesía | lista de invitados, invitar asistentes | nevent_invite_attendees — topic actions |
 | Reenviar entrada / cambiar titular | atención al cliente, reasignar ticket | nevent_ticket_support — topic actions |
 | FAQ del evento / asistente del evento | preguntas frecuentes, normas de acceso, edad mínima | nevent_update_event_assistant_content — topic actions |
+| Plantillas de WhatsApp (Comunicaciones > WhatsApp) | plantillas aprobadas por Meta, borradores de plantilla, enviar a revisión | nevent_list_whatsapp_templates, nevent_manage_whatsapp_template, nevent_submit_whatsapp_template — topic channels |
+| Coste de WhatsApp | gasto en mensajes de WhatsApp, facturación de Meta | nevent_list_whatsapp_templates (view pricing) — topic channels |
+| Push a toda la app (Comunicaciones > Push) | notificación push masiva, mensaje a los usuarios de la app, audiencia del push | nevent_preview_channel_send, nevent_send_push — topic channels |
+| SMS fallidos / no entregados (Campañas > SMS) | reenviar SMS, reintentar envío | nevent_preview_channel_send (kind sms_resend), nevent_resend_sms — topic channels |
+| Newsletters (Audiencia > Newsletters) | boletín, suscriptores, formulario de suscripción, altas y bajas | nevent_newsletter_stats — topic channels |
+| Registros pendientes de aprobación (Contenido > Experiencias) | solicitudes de inscripción, aprobar o rechazar registros desde la landing | nevent_list_registrations, nevent_review_registrations — topic channels |
+| Envío de emails (Ajustes) | remitente, dominio propio, DKIM / SPF / DMARC, verificación de dominio | nevent_sending_setup — topic channels |
 | Analytics (Campañas > Analytics) | informes, estadísticas, métricas | nevent_analytics_query, nevent_campaign_report — topic analytics |
 | Paid Ads | anuncios, publicidad de pago, Meta/Google/TikTok Ads | topic paid_media |
 | Experiencias / Eventos (Contenido) | eventos, entradas, asistentes, lineup, valoraciones | nevent_list_events, nevent_get_event, nevent_event_sales_provenance — topic events |
@@ -142,6 +150,21 @@ nevent_search_contacts(query) → nevent_list_labels → nevent_manage_labels(ac
 
 ## 22. "Did my contact import work?"
 nevent_import_status(view=history) → nevent_import_status(view=status, job_id) while it runs. Rejected rows are downloaded from the admin, not here.
+
+## 23. "Send a push to everyone with the app"
+nevent_preview_channel_send(kind=push_broadcast) for the audience and whether it is blocked → nevent_send_push(title, message, deeplink | external_url?) WITHOUT confirmed → show the user the recipients and the exact text → only after their yes repeat the SAME call with confirmed=true and the confirmation_token of that preview. If it times out the outcome is UNKNOWN: check before retrying. It always reaches the whole app: for a segment use a campaign.
+
+## 24. "Create a WhatsApp template and get it approved"
+nevent_manage_whatsapp_template(action=create, template_name, language, category, body_text, variable_examples) → a DRAFT, nothing sent → nevent_submit_whatsapp_template(template_id) WITHOUT confirmed, show the text → with the user's yes repeat with confirmed=true and the confirmation_token of that preview → later nevent_list_whatsapp_templates(view=get, template_id) to read Meta's answer (APPROVED or REJECTED with the reason).
+
+## 25. "How much did WhatsApp cost us?"
+nevent_list_whatsapp_templates(view=pricing, start_date, end_date, granularity=MONTHLY) → totals.cost and by_category (what Meta billed, in the account's currency).
+
+## 26. "Approve the pending registrations of an event"
+nevent_list_registrations(event_id) → nevent_review_registrations(action=approve, purchase_ids=[...]) (more than one, or a reject, needs the user's yes and confirmed=true). Nevent does not e-mail the person: tell the user.
+
+## 27. "Why can't I send from my own domain?"
+nevent_sending_setup(view=campaign_options) for the blockers per sender → nevent_sending_setup(view=domain, domain_id) for the DNS records and what each should say.
 `.trim();
 
 const HELP_ERRORS = `
@@ -161,6 +184,7 @@ const HELP_ERRORS = `
 | CONTACT_PROFILES_UNPUBLISHED | attendance, abandoned_carts, top_fans, event_activity: the organization's contact profiles are not published yet (HTTP 503) | Do not retry; use a view that does not need it | "That figure is not available yet for your organization (Nevent is still migrating its contact profiles)." |
 | ACTIVITY_DISABLED | nevent_get_contact view=event_activity not enabled in this environment | Do not retry; use view=purchases or events | "The event-activity history is not enabled yet." |
 | AUTHORITY_CHANGED | Role or organization of the user changed after connecting | Ask to reconnect | "Please reconnect the Nevent connector." |
+| push_blocked / broadcast_rate_limited | A push to the whole app is blocked: cooldown after the last broadcast, hourly or daily limit, or INSUFFICIENT_CREDITS | Do not retry in a loop; the message says the blocker and when to retry | "A push cannot go out right now: <reason>. Try again after <time>." |
 | FANS_BUSY / FANS_TIMEOUT / SALES_BUSY / SALES_TIMEOUT | Listing infrastructure busy | Retry once with a smaller page | "The list is busy; trying again with fewer rows." |
 `.trim();
 
@@ -478,6 +502,39 @@ nevent_invite_attendees and nevent_update_contact can finish only partly. The an
 ## Roles required: ADMIN | OWNER | SUPERADMIN
 `.trim();
 
+const HELP_CHANNELS = `
+# Channel Tools Guide (WhatsApp, push, SMS, newsletters, registrations, sending setup)
+
+All of them need the Admin or Owner role in the organization (nev-api enforces it) and act on the organization of the session. Never set a confirmation parameter on your own: show the user what will happen, wait for their yes, then repeat the call with it.
+
+## Reading
+- nevent_list_whatsapp_templates(view=list|approved|get|pricing) — list (filters status, category, quality_score, language, q), approved (usable in campaigns now), get (template_id: full text, buttons, rejection reason), pricing (start_date, end_date, granularity DAILY|MONTHLY, dimensions, pricing_categories, country_codes: messages and cost billed by Meta; totals worked out for you)
+- nevent_preview_channel_send(kind=push_broadcast) — users of the app a push would reach, when counted, last broadcast, blockers (cooldown, rate limits, INSUFFICIENT_CREDITS). kind=sms_resend + campaign_id — failed and stuck SMS, and whether the campaign allows a resend. No price is available from the API for either
+- nevent_newsletter_stats(view=list|detail|daily_signups|traffic) — subscriber figures and form traffic. Never the subscribers themselves. The widget analytics and the metrics lists of nev-api are placeholders and are not used
+- nevent_sending_setup(view=senders|domains|domain|campaign_options) — sender identities, sending domains (SES, DKIM, MAIL FROM, DNS), and what blocks a sender for a campaign. Read-only
+- nevent_list_registrations(event_id?, state?, limit?) — registrations from event landing pages waiting for approval, attendees masked (a***@domain, initials). Not offered to the support assistant nor to read-only connections
+
+## Changing and sending
+- nevent_manage_whatsapp_template(action=create|update|delete) — drafts only; nothing goes to Meta. Text templates (optional text header, footer, QUICK_REPLY / URL / PHONE_NUMBER buttons); carousel, media headers, authentication templates and edits of approved templates are done in the admin panel. delete needs confirmed=true
+- nevent_submit_whatsapp_template(template_id, confirmed, confirmation_token) — sends a DRAFT to Meta. From then on it cannot be edited or deleted; each message sent with an approved template is billed by Meta (MARKETING the most)
+- nevent_send_push(title, message, deeplink?, external_url?, image_url?, confirmed, confirmation_token) — push to EVERY user of the app NOW; no segment, no schedule, no recall. Confirmed only after the user agreed to the exact text and the number of recipients. One broadcast at a time (cooldown, hourly and daily limits); credits are debited per recipient
+- nevent_resend_sms(campaign_id, target=FAILED|UNDELIVERED_STUCK, confirmed, confirmation_token) — sends again the undelivered SMS of an EXECUTED or STOPPED campaign; credits are debited again; opted-out people are skipped
+- nevent_review_registrations(action=approve|reject, purchase_ids[1-25], confirmed) — approve issues the tickets free of charge at once; reject closes the registration; neither can be undone and Nevent does not e-mail the person. A reject, or more than one at a time, needs confirmed=true; every id must be PENDING_APPROVAL right now (one that is not refuses the whole call) and the confirmation lists, per registration, the event, the tickets and the masked attendees
+
+## How confirmation works
+nevent_send_push, nevent_resend_sms and nevent_submit_whatsapp_template are irreversible and use a two-step preview token:
+1. Call WITHOUT confirmed: nothing is sent; the answer has the audience / counts / template, the content, what would happen and a confirmation_token. Show it to the user.
+2. Only after an explicit yes call AGAIN with the same parameters, confirmed=true and that confirmation_token (valid 10 minutes).
+The token is bound to the user, the organization, the tool, the exact parameters and what was read at preview time (audience size of the push, SMS count, template content). The server reads those again on the confirmed call and, if the token is missing, expired or no longer matches (the audience grew, the template was edited, the text differs), it sends NOTHING and answers a new preview with a new token: show it to the user again. confirmed=true without a token never sends.
+If a send times out or fails at the network / server level the answer is outcome_unknown ("puede que se haya enviado"): it may have gone out. Check nevent_get_campaign_metrics / nevent_preview_channel_send / nevent_list_whatsapp_templates view get before trying again; never retry blindly. These three tools exist only when the server runs with all operations enabled.
+
+## Costs in short
+- WhatsApp: billed per message by Meta; read what was billed with view=pricing. Sending a template to Meta is free; using it is not
+- Push and SMS: credits are debited per message. The API gives no amount in the previews: say so rather than guessing a price
+
+## Roles required: ADMIN | OWNER | SUPERADMIN (push also needs the app module in the plan)
+`.trim();
+
 const HELP_PAID_MEDIA = `
 # Paid Media Tools Guide
 
@@ -603,7 +660,7 @@ Maximum decoded size: 5 MB.
 
 type HelpTopic = 'workflows' | 'errors' | 'tenants' | 'analytics' | 'segments' |
   'campaigns' | 'templates' | 'deliverability' | 'paid_media' | 'short_urls' | 'media' | 'events' |
-  'contacts' | 'audience' | 'actions';
+  'contacts' | 'audience' | 'actions' | 'channels';
 
 function getHelpContent(topic?: string): string {
   switch (topic as HelpTopic | undefined) {
@@ -622,6 +679,7 @@ function getHelpContent(topic?: string): string {
     case 'contacts':      return HELP_CONTACTS;
     case 'audience':      return HELP_AUDIENCE;
     case 'actions':       return HELP_ACTIONS;
+    case 'channels':      return HELP_CHANNELS;
     default:              return HELP_INDEX;
   }
 }
@@ -648,11 +706,12 @@ const HelpSchema = {
       'contacts',
       'audience',
       'actions',
+      'channels',
     ])
     .optional()
     .describe(
       'Topic to get guidance on. Omit to get an index of all available topics. ' +
-      'Values: workflows | errors | tenants | analytics | segments | campaigns | templates | deliverability | paid_media | short_urls | media | events | contacts | audience | actions'
+      'Values: workflows | errors | tenants | analytics | segments | campaigns | templates | deliverability | paid_media | short_urls | media | events | contacts | audience | actions | channels'
     ),
 };
 

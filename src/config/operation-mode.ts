@@ -148,6 +148,23 @@ export const TOOL_OPERATIONS: Readonly<Record<string, OperationType>> = Object.f
   nevent_segment_analysis: 'READ',
   nevent_import_status: 'READ',
 
+  // Coverage phase 3 — channels (nev-api, role-checked there). Same rule as phase 2: strictest thing each tool can do.
+  //  - DELETE: it sends to real people (push to the whole app, SMS resend) or hands a template to Meta (cannot be undone,
+  //    starts per-message billing). Mandatory confirmation. FULL mode only. Not one of them is in BEARER_WRITE_ALLOWLIST_HUMAN.
+  //  - WRITE:  local drafts (WhatsApp template create / edit / delete) and the approval of landing registrations; nothing is sent.
+  nevent_send_push: 'DELETE',
+  nevent_resend_sms: 'DELETE',
+  nevent_submit_whatsapp_template: 'DELETE',
+  nevent_manage_whatsapp_template: 'WRITE',
+  nevent_review_registrations: 'WRITE',
+  // Read-only companions. nevent_list_registrations lists people (masked) and is hidden from the support bot and read-only
+  // clients; the others return configuration, templates, cost figures and counts only.
+  nevent_list_whatsapp_templates: 'READ',
+  nevent_preview_channel_send: 'READ',
+  nevent_newsletter_stats: 'READ',
+  nevent_sending_setup: 'READ',
+  nevent_list_registrations: 'READ',
+
   // Sprint 2: Template tools (read from MongoDB)
   nevent_list_templates: 'READ',
   nevent_get_template: 'READ',

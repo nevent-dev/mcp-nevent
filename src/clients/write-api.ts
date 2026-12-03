@@ -49,13 +49,15 @@ export class WriteApi {
    * @param path   - Path starting with `/`; ids in it must already be `encodeURIComponent`-ed.
    * @param body   - JSON body, when the endpoint takes one.
    * @param params - Query parameters; `undefined` values are dropped.
+   * @param headers - Extra request headers (`Idempotency-Key` of the push broadcast).
    * @throws `NeventApiError` for a missing token and for every non-2xx answer.
    */
   async nevApi(
     method: WriteMethod,
     path: string,
     body?: unknown,
-    params?: Record<string, QueryParamValue>
+    params?: Record<string, QueryParamValue>,
+    headers?: Record<string, string>
   ): Promise<WriteResult> {
     const token = this.dataClient.getJwtToken();
     if (!token) {
@@ -76,6 +78,7 @@ export class WriteApi {
     const response = await client.request<unknown>(method, path, {
       ...(body !== undefined ? { body } : {}),
       ...(params !== undefined ? { params } : {}),
+      ...(headers !== undefined ? { headers } : {}),
     });
     return { status: response.status, data: response.data };
   }

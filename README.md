@@ -7,7 +7,7 @@
 [![Help Center](https://img.shields.io/badge/docs-help.nevent.ai-8B5CF6)](https://help.nevent.ai/en/nevent-ai/)
 [![smithery badge](https://smithery.ai/badge/samuel-fraga/nevent-mcp)](https://smithery.ai/servers/samuel-fraga/nevent-mcp)
 
-Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 86 tools across 14 groups (analytics, segmentation, campaigns and campaign actions, templates, deliverability, paid media, short URLs, media library, events and sales, event actions, contacts and audience, audience changes, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
+Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 96 tools across 19 groups (analytics, segmentation, campaigns and campaign actions, templates, deliverability, paid media, short URLs, media library, events and sales, event actions, contacts and audience, audience changes, WhatsApp templates, push and SMS, newsletters, landing registrations, sending setup, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
 
 📚 **Full documentation:** **<https://help.nevent.ai/en/nevent-ai/>**
 
@@ -117,7 +117,7 @@ Add to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claud
 | Overview, transports and architecture | <https://help.nevent.ai/en/nevent-ai/developers/> |
 | Local installation and env vars | <https://help.nevent.ai/en/nevent-ai/developers/local-installation/> |
 | Multi-tenant model | <https://help.nevent.ai/en/nevent-ai/developers/multi-tenant/> |
-| Reference of all 86 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
+| Reference of all 96 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
 | Troubleshooting and error codes | <https://help.nevent.ai/en/nevent-ai/developers/troubleshooting/> |
 
 ---
@@ -151,6 +151,7 @@ All optional. With none of them set the defaults below apply and are safe for pr
 | `MCP_ALLOWED_ORIGINS` | claude.ai, claude.com, chatgpt.com, chat.openai.com + the server's own origin (+ `localhost`/`127.0.0.1` when `NODE_ENV` is not `production`) | Comma-separated browser origins allowed to call the server. A request **with** an `Origin` header that is not listed gets `403`; a request **without** one (server-to-server: the claude.ai and ChatGPT backends, helpbot, CLI clients) is never rejected. Setting it **replaces** the default list (the server's own origin is always kept). Entries are exact origins (`https://app.example.com`) or wildcard subdomains (`https://*.example.com`, not the bare apex); `*` disables the check. CORS reflects only an allowed origin. `/.well-known/*` metadata stays CORS-open. |
 | `MCP_SESSION_IDLE_TTL_MINUTES` | `30` | A session is closed after this many minutes **without any request** (every request renews it). A request with an unknown or expired `Mcp-Session-Id` gets HTTP `404` so the client re-initialises; a request with no session id that is not `initialize` gets `400`. |
 | `MCP_OAUTH_WRITES_PER_HOUR` | `60` | Max write/delete tool calls per user and organization per hour, across all of the user's sessions (in memory, per instance). Beyond it a write returns a `write_rate_limit_exceeded` tool error that says nothing was executed; read tools are never limited. `0` disables the limit. An invalid value falls back to `60`. |
+| `MCP_CONFIRMATION_SECRET` | *(unset: `MCP_JWT_SECRET` is used)* | Optional (>= 16 characters). Key of the preview `confirmation_token` that `nevent_send_push`, `nevent_resend_sms` and `nevent_submit_whatsapp_template` require together with `confirmed: true`. Without it the token key is derived from `MCP_JWT_SECRET`; with neither (stdio) a random per-process key is used, so a preview and its confirmation must reach the same process. Tokens are stateless, canonical (one valid spelling) and valid 10 minutes; a short `MCP_CONFIRMATION_SECRET` (< 16) is ignored and a derived `MCP_JWT_SECRET` shorter than 32 characters is flagged, both with a one-time warning when the key is first derived. The token proves that a preview of that exact action was produced for that user and organization and that nothing changed since; it does **not** prove that the human agreed (the model receives the token). MCP elicitation is the future fix. |
 | `MCP_MAX_RESPONSE_CHARS` | `80000` | Max characters of a tool response. Longer responses are cut and end with a `[TRUNCATED ...]` note telling the model how to get the rest. Whole-document tools (`nevent_get_template`, `nevent_get_campaign`) use at least 200000. `0` disables the cap. |
 
 `nevent_get_template` and `nevent_get_campaign` also accept an optional `response_format` (`concise` | `detailed`, default `detailed`): `concise` omits the HTML/MJML/email body and reports their sizes.
@@ -203,7 +204,7 @@ Authorization: Bearer <the promoter's nev-api JWT>
   repository. Requests are also capped per IP (600/min, applied before body parsing) and per token (300/min). `GET /health` is unauthenticated for load balancers and returns only `{status, version, commitSha}`.
 
 - **Write policy (off by default).** By default every session is READ-only
-  (59 tools). `MCP_BEARER_PASSTHROUGH_WRITES=human` additionally exposes, to
+  (63 tools). `MCP_BEARER_PASSTHROUGH_WRITES=human` additionally exposes, to
   sessions of a person (`principalType` HUMAN verified in `/auth/me`), 12
   write tools: `nevent_create_segment`, `nevent_update_segment`,
   `nevent_create_template`, `nevent_update_template`, `nevent_clone_template`,
@@ -217,7 +218,13 @@ Authorization: Bearer <the promoter's nev-api JWT>
   `nevent_update_event_assistant_content`) is in that list: only their read
   companions (`nevent_list_coupons`, `nevent_segment_analysis`,
   `nevent_import_status`) are exposed. `nevent_export_coupons` (spreadsheet with a
-  signed download URL) is READ but denied here and to read-only OAuth clients. `SERVICE` sessions never get writes.
+  signed download URL) is READ but denied here and to read-only OAuth clients. None of the phase 3 channel tools that send or write
+  (`nevent_send_push`, `nevent_resend_sms`, `nevent_submit_whatsapp_template`,
+  `nevent_manage_whatsapp_template`, `nevent_review_registrations`) is in the list either;
+  their READ companions that return no people (`nevent_list_whatsapp_templates`,
+  `nevent_preview_channel_send`, `nevent_newsletter_stats`, `nevent_sending_setup`) are
+  exposed, and `nevent_list_registrations` (masked registrants) is denied here and to
+  read-only OAuth clients. `SERVICE` sessions never get writes.
   `upload_image`, `delete_image`, `reset_tenant`, `switch_tenant` and
   `list_tenants` are never exposed, and an unclassified tool is denied. The
   policy is fixed per session at `initialize`. Writes are **not safe to enable

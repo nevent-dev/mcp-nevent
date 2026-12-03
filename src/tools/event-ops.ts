@@ -129,18 +129,27 @@ async function couponCodeExists(api: WriteApi, eventId: string, code: string): P
 const COUPON_FIXED_CONFIRM_FALLBACK_EUROS = 100;
 
 /**
- * Highest price (in whole euros) among the event's ticket types (those the coupon is restricted to,
- * when it is restricted), or `undefined` when it cannot be read. nev-api stores `regularPrice` in
- * cents and applies a fixed discount as `discountValue * 100` cents capped at the price.
+ * Lowest price (in whole euros) among the PRICED ticket types a coupon can apply to, or `undefined`
+ * when it cannot be read. A fixed discount that reaches the cheapest priced type already makes that
+ * type free, so that is the figure to compare with (not the most expensive one).
+ *
+ * The types considered are those the coupon is restricted to, when it is restricted (even if one
+ * is switched off), otherwise every ACTIVE, not deleted type. nev-api stores `regularPrice` in cents
+ * and applies a fixed discount as `discountValue * 100` cents capped at the price.
  */
-async function maxTicketPriceEuros(api: WriteApi, eventId: string, restrictedTypes: readonly string[] | undefined): Promise<number | undefined> {
+async function cheapestTicketPriceEuros(api: WriteApi, eventId: string, restrictedTypes: readonly string[] | undefined): Promise<number | undefined> {
   try {
     const types = asArray(await api.nevApiGet(`/events/${eventId}/tickets/types`));
+    const restricted = (restrictedTypes?.length ?? 0) > 0;
     const prices = types
-      .filter((t) => asRecord(t)['deletedAt'] == null && (!restrictedTypes?.length || restrictedTypes.includes(String(asRecord(t)['id']))))
+      .filter((t) => {
+        const type = asRecord(t);
+        if (type['deletedAt'] != null) return false;
+        return restricted ? restrictedTypes!.includes(String(type['id'])) : type['active'] !== false;
+      })
       .map((t) => asRecord(t)['regularPrice'])
       .filter((p): p is number => typeof p === 'number' && p > 0);
-    return prices.length > 0 ? Math.max(...prices) / 100 : undefined;
+    return prices.length > 0 ? Math.min(...prices) / 100 : undefined;
   } catch {
     return undefined;
   }
@@ -166,10 +175,10 @@ async function couponRisks(
     risks.push('a 100 % discount makes the tickets FREE for anyone who has the code');
   }
   if (params.discount_type === 'fixed') {
-    const max = await maxTicketPriceEuros(api, params.event_id, params.restricted_ticket_types);
-    if (max !== undefined) {
-      if (params.discount_value >= max) {
-        risks.push(`a fixed discount of ${params.discount_value} euros is at least the price of the most expensive ticket (${max} euros): those tickets become FREE for anyone who has the code`);
+    const cheapest = await cheapestTicketPriceEuros(api, params.event_id, params.restricted_ticket_types);
+    if (cheapest !== undefined) {
+      if (params.discount_value >= cheapest) {
+        risks.push(`a fixed discount of ${params.discount_value} euros covers the full price of a ticket (the cheapest ticket type it applies to costs ${cheapest} euros): that ticket becomes FREE for anyone who has the code`);
       }
     } else if (params.discount_value >= COUPON_FIXED_CONFIRM_FALLBACK_EUROS) {
       risks.push(`a fixed discount of ${params.discount_value} euros is very large and the ticket prices could not be read to check it is below the price`);
@@ -379,7 +388,7 @@ export function registerEventOpsTools(server: McpServer, dataClient: DataClient,
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_create_coupons',
-    'Create discount coupons for ONE event. Pass code to create that single coupon, or quantity (1-100) to create that many with generated unique codes. discount_type percentage (0-100 %) or fixed (WHOLE euros off each ticket); uses_limit = how many times each coupon can be redeemed (bulk: at least 1; single coupon: 0 or omitted = unlimited); optional restriction to ticket types, experiences or complements. Coupons are public discount codes: anyone who has a code can use it. A high-risk coupon needs confirmed=true after the user agreed to that exact risk (the first call without it creates nothing and returns what is risky): a 100 % discount, a fixed discount that covers the full price of a ticket (100 euros or more when prices cannot be read), unlimited uses on a single coupon (uses_limit 0 or omitted), or more than 1000 uses per bulk coupon. A single code is checked against the event\'s existing codes first (a duplicate would break checkout). Returns the created coupons with their codes. To read or export coupons use nevent_list_coupons. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: cupones, códigos de descuento, promocionales, códigos promo (Contenido > Experiencias > Cupones).',
+    'Create discount coupons for ONE event. Pass code to create that single coupon, or quantity (1-100) to create that many with generated unique codes. discount_type percentage (0-100 %) or fixed (WHOLE euros off each ticket); uses_limit = how many times each coupon can be redeemed (bulk: at least 1; single coupon: 0 or omitted = unlimited); optional restriction to ticket types, experiences or complements. Coupons are public discount codes: anyone who has a code can use it. A high-risk coupon needs confirmed=true after the user agreed to that exact risk (the first call without it creates nothing and returns what is risky): a 100 % discount, a fixed discount that covers the full price of a ticket, i.e. reaches the CHEAPEST priced ticket type it applies to (100 euros or more when prices cannot be read), unlimited uses on a single coupon (uses_limit 0 or omitted), or more than 1000 uses per bulk coupon. A single code is checked against the event\'s existing codes first (a duplicate would break checkout). Returns the created coupons with their codes. To read or export coupons use nevent_list_coupons. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: cupones, códigos de descuento, promocionales, códigos promo (Contenido > Experiencias > Cupones).',
     CreateCouponsSchema,
     writeAnnotations('Create coupons', { destructive: false, openWorld: true }),
     async (params) => {

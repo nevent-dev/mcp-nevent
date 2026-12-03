@@ -31,6 +31,8 @@ export interface CallObservabilityOptions {
   getTenantId: () => string | null;
   /** Tenant the session started in. */
   getHomeTenantId: () => string | null;
+  /** Mask personal data in tool results (default `true`: fail-closed when the caller does not say). */
+  maskPersonalData?: boolean;
 }
 
 type ToolResult = { content?: Array<{ type: string; text?: string }>; isError?: boolean };
@@ -69,6 +71,7 @@ export function applyCallObservability(server: McpServer, options: CallObservabi
       userId: options.userId,
       getTenantId: options.getTenantId,
       getHomeTenantId: options.getHomeTenantId,
+      maskPersonalData: options.maskPersonalData ?? true,
     };
 
     const wrapped = async (...handlerArgs: unknown[]): Promise<ToolResult> => {

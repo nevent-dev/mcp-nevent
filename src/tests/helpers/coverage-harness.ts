@@ -6,6 +6,7 @@
  */
 
 import { expect, vi } from 'vitest';
+import { runWithToolCallContext } from '../../call-context.js';
 import { DataClient } from '../../clients/data-client.js';
 import { registerEventDetailTool } from '../../tools/event-detail.js';
 import { registerSalesTools } from '../../tools/sales.js';
@@ -17,6 +18,14 @@ import { registerAudienceOpsTools } from '../../tools/audience-ops.js';
 import { registerAudienceStatusTools } from '../../tools/audience-status.js';
 import { registerEventOpsTools } from '../../tools/event-ops.js';
 import { registerCouponReadTools } from '../../tools/coupons.js';
+import { registerWhatsAppTemplateReadTools } from '../../tools/whatsapp-templates-read.js';
+import { registerWhatsAppTemplateOpsTools } from '../../tools/whatsapp-templates-ops.js';
+import { registerChannelPreviewTool } from '../../tools/channel-preview.js';
+import { registerChannelSendTools } from '../../tools/channel-sends.js';
+import { registerNewsletterTools } from '../../tools/newsletters.js';
+import { registerSendingSetupTool } from '../../tools/sending-setup.js';
+import { registerRegistrationReadTools } from '../../tools/registrations-read.js';
+import { registerRegistrationOpsTools } from '../../tools/registrations-ops.js';
 
 export const API = 'https://api.nevent.es';
 export const DATA = 'https://data.nevent.es';
@@ -26,7 +35,7 @@ export const USER_ID = '64f3a1b2c8e94d001e2a7f3c';
 type ToolHandler = (params: Record<string, unknown>) => Promise<unknown>;
 
 /** Minimal McpServer double: records handler, description and annotations of each tool. */
-export function makeMockServer() {
+export function makeMockServer(maskPersonalData = false) {
   const handlers: Record<string, ToolHandler> = {};
   const annotations: Record<string, Record<string, unknown>> = {};
   const descriptions: Record<string, string> = {};
@@ -43,7 +52,9 @@ export function makeMockServer() {
     },
     async invoke(name: string, params: Record<string, unknown> = {}) {
       if (!handlers[name]) throw new Error(`Tool "${name}" not registered`);
-      return handlers[name]!(params);
+      // Same context the real call wrapper opens; `maskPersonalData` mirrors a restricted session.
+      const ctx = { toolName: name, userId: null, getTenantId: () => null, getHomeTenantId: () => null, maskPersonalData };
+      return runWithToolCallContext(ctx, () => handlers[name]!(params));
     },
   };
 }
@@ -137,6 +148,25 @@ export function setupOps(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt') 
   return { server, dataClient };
 }
 
+/** A bearer token with a subject and an organization, as every real session has (the confirmation token binds to them). */
+export const TEST_SESSION_JWT = `h.${Buffer.from(JSON.stringify({ sub: 'user-test', tenantId: 'tenant-xyz' })).toString('base64url')}.s`;
+
+/** Register the phase 3 channel tools on a mock server and stub `fetch`. */
+export function setupChannels(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESSION_JWT, maskPersonalData = false) {
+  const dataClient = new DataClient({ baseUrl: DATA, jwtToken: jwt }, 'tenant-xyz');
+  const server = makeMockServer(maskPersonalData);
+  registerWhatsAppTemplateReadTools(server as never, dataClient, API);
+  registerWhatsAppTemplateOpsTools(server as never, dataClient, API);
+  registerChannelPreviewTool(server as never, dataClient, API);
+  registerChannelSendTools(server as never, dataClient, API);
+  registerNewsletterTools(server as never, dataClient, API);
+  registerSendingSetupTool(server as never, dataClient, API);
+  registerRegistrationReadTools(server as never, dataClient, API);
+  registerRegistrationOpsTools(server as never, dataClient, API);
+  vi.stubGlobal('fetch', fetchImpl);
+  return { server, dataClient };
+}
+
 export function parse(result: unknown): Record<string, unknown> {
   return JSON.parse((result as { content: Array<{ text: string }> }).content[0]!.text) as Record<string, unknown>;
 }
@@ -144,4 +174,24 @@ export function parse(result: unknown): Record<string, unknown> {
 export function errorOf(result: unknown): { type: string; message: string; code: string; param?: string } {
   expect((result as { isError?: boolean }).isError).toBe(true);
   return (parse(result) as { error: { type: string; message: string; code: string; param?: string } }).error;
+}
+
+/** The `confirmation_token` a preview answer carries (the error message quotes it), or `undefined`. */
+export function tokenOf(result: unknown): string | undefined {
+  const message = (parse(result) as { error?: { message?: string } }).error?.message ?? '';
+  return /confirmation_token="([^"]+)"/.exec(message)?.[1];
+}
+
+/**
+ * Do what a well-behaved model does: call a send tool without `confirmed`, take the token of the preview
+ * and call again with `confirmed: true` and that token. Returns the result of the second call.
+ */
+export async function previewThenConfirm(
+  server: { invoke: (name: string, params?: Record<string, unknown>) => Promise<unknown> },
+  tool: string,
+  params: Record<string, unknown>
+): Promise<unknown> {
+  const token = tokenOf(await server.invoke(tool, params));
+  expect(token, `the preview of ${tool} must carry a confirmation_token`).toBeTruthy();
+  return server.invoke(tool, { ...params, confirmed: true, confirmation_token: token });
 }

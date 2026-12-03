@@ -66,9 +66,12 @@ const EXPECTED_TOOLS: readonly string[] = [
   "nevent_list_short_url_user_links",
   "nevent_list_short_urls",
   "nevent_list_templates",
+  "nevent_list_whatsapp_templates",
+  "nevent_newsletter_stats",
   "nevent_paid_ads_health",
   "nevent_paid_ads_status",
   "nevent_paid_attribution",
+  "nevent_preview_channel_send",
   "nevent_preview_template",
   "nevent_quote_campaign",
   "nevent_search_contacts",
@@ -76,6 +79,7 @@ const EXPECTED_TOOLS: readonly string[] = [
   "nevent_segment_execute",
   "nevent_segment_preview",
   "nevent_segmentation_criteria",
+  "nevent_sending_setup",
 ];
 
 describe('bearer-passthrough exposed tool list', () => {

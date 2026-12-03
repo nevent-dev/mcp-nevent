@@ -62,14 +62,32 @@ Hallazgos del contraste con nev-api `origin/development` (4a0896ab5), a vigilar 
 
 ## Fase 3 — Canales: WhatsApp, push, SMS
 
-| Tool propuesta | Endpoints |
-|---|---|
-| `nevent_list_whatsapp_templates` / `nevent_manage_whatsapp_template` | `/admin/whatsapp/templates` (CRUD, submit, preview, approved), `/admin/whatsapp/config/pricing-analytics` |
-| `nevent_send_push` (+ preview de audiencia) | `/campaigns/push-broadcasts`, `audience-preview` |
-| `nevent_resend_sms` (+ preview) | `/campaigns/{id}/sms/resend`, `resend-preview` |
-| `nevent_newsletter_stats` | `/newsletters` (subscribers, stats, analytics) |
-| `nevent_review_registrations` | `/admin/landing-registrations` (approve/reject) |
-| `nevent_sending_setup` (lectura) | `/sender-identities`, `/sending-domains` 🆕 2026-10-21 |
+> **Estado: implementada** (PR `feat/mcp-coverage-phase3-channels`, 86 → 96 tools). Contraste con nev-api `origin/development` (495811295, 2026-12-03).
+
+| Tool propuesta | Endpoints | Resultado |
+|---|---|---|
+| `nevent_list_whatsapp_templates` (READ) | `/admin/whatsapp/templates/filter`, `/approved`, `/{id}`; `/admin/whatsapp/config/pricing-analytics` | ✅ vistas `list`, `approved`, `get`, `pricing` (mensajes y coste facturados por Meta, con totales; sin el teléfono del negocio). **`/preview` descartado**: personaliza con un contacto de muestra y devuelve su nombre y e-mail; sin contacto devuelve el texto tal cual, que `get` ya da |
+| `nevent_manage_whatsapp_template` (WRITE) | `POST/PUT/DELETE /admin/whatsapp/templates[/{id}]` | ✅ create / update / delete de borradores de plantilla de **texto** (cabecera de texto, pie, botones QUICK_REPLY / URL / PHONE_NUMBER). `delete` con `confirmed`. Fuera: carrusel, cabeceras con imagen / vídeo / documento (necesitan subida), plantillas AUTHENTICATION, edición de aprobadas (`/pending`, `/edit-and-resubmit`), clone y sync |
+| `nevent_submit_whatsapp_template` (**DELETE**) | `POST /admin/whatsapp/templates/{id}/submit` | ✅ **tool aparte**: una tool tiene una sola clase y enviar a Meta es irreversible (queda PENDING y no se puede editar ni borrar) e inicia la facturación por mensaje. `confirmed` + `confirmation_token` obligatorios (el token de la vista previa liga la plantilla; si se edita entre medias se rechaza), solo DRAFT; un timeout responde «resultado desconocido» |
+| `nevent_send_push` (**DELETE**) | `GET /campaigns/push-broadcasts/audience-preview`, `POST /campaigns/push-broadcasts` | ✅ push a **toda** la base de usuarios de la app (el backend no admite segmentos ni programación). `confirmed` + `confirmation_token` obligatorios; la primera llamada devuelve audiencia, texto completo, consecuencias y el token (ligado a usuario, organización, texto y tamaño de audiencia; 10 min; si la audiencia cambia se rechaza con una vista previa nueva); se rechaza si el preview trae bloqueadores o la audiencia es 0. `Idempotency-Key` (obligatoria en el backend) derivada del token: un reintento de la misma confirmación reutiliza la clave. Un timeout responde «resultado desconocido» |
+| `nevent_resend_sms` (**DELETE**) | `GET /campaigns/{id}/sms/resend-preview`, `POST /campaigns/{id}/sms/resend` | ✅ `confirmed` + `confirmation_token` obligatorios, ligados al recuento del objetivo elegido (si cambia se rechaza); solo campañas EXECUTED / STOPPED; un timeout responde «resultado desconocido» |
+| `nevent_preview_channel_send` (READ) | los dos `GET` anteriores | ✅ el «preview» pedido como tool de lectura propia (audiencia del push y bloqueadores; SMS fallidos / atascados) para que lo vean también los clientes de solo lectura |
+| `nevent_newsletter_stats` (READ) | `/newsletters`, `/{id}`, `/{id}/analytics/daily`, `/{id}/analytics/temporal` | ✅ solo agregados. **Descartados**: `/{id}/subscribers` (lista de personas), `/{id}/stats` (recalcula y guarda al leer), `/{id}/widget/analytics` (cifras de ejemplo fijas), `/{id}/metrics` (listas vacías) |
+| `nevent_list_registrations` (READ) / `nevent_review_registrations` (WRITE) | `/admin/landing-registrations` (GET, `/{id}/approve`, `/{id}/reject`) | ✅ lectura y escritura en tools separadas. La lista enmascara a las personas (`a***@dominio`, iniciales) y queda **fuera de bearer-passthrough y de clientes de solo lectura**. Aprobar o rechazar: hasta 25 por llamada; `confirmed` en rechazos y en lotes. Antes de cualquier escritura se relee la lista PENDING_APPROVAL y se rechaza la llamada entera si algún id no está pendiente; la confirmación muestra por id evento, nº de entradas y asistentes enmascarados |
+| `nevent_sending_setup` (READ) | `/sender-identities`, `/sender-identities/campaign-options`, `/sending-domains`, `/sending-domains/{id}` | ✅ vistas `senders`, `domains`, `domain` (con registros DNS), `campaign_options` (sin los bloqueadores solo para operadores). Nada de crear, verificar, activar o retirar |
+
+Decisiones de clasificación: DELETE (solo modo FULL, `confirmed` obligatorio) para lo que llega a personas o a Meta (push, SMS, envío de plantilla a Meta); WRITE para borradores de plantilla y decisiones sobre registros. Ninguna de las tools de escritura está en `BEARER_WRITE_ALLOWLIST_HUMAN` (test). `nevApiComputePost` no se amplía: ninguna lectura necesita POST.
+
+Coste: WhatsApp se lee en `pricing` (lo facturado). **Push y SMS: los previews del backend dan recuentos pero ningún importe** (el de push solo añade el bloqueador `INSUFFICIENT_CREDITS`; el de SMS cuenta fallidos y atascados), así que las tools muestran destinatarios y avisan de que se debitan créditos por mensaje.
+
+Arrastre de la revisión de fase 2: `nevent_create_coupons` compara ahora el descuento fijo con el tipo de entrada **más barato** (activo, con precio, o los restringidos), no con el más caro: un descuento que iguala el precio de cualquiera de ellos deja esa entrada gratis y pide `confirmed`.
+
+Hallazgos del contraste con nev-api `origin/development`, a vigilar en el backend:
+- `GET /newsletters/{id}/widget/analytics` devuelve **cifras de ejemplo fijas** (1250 vistas, 89 altas, 7,12 %: «Por ahora retornar datos de ejemplo»). `GET /newsletters/{id}/metrics` devuelve `dailyViews`, `dailySubscriptions` y `topDomains` vacíos (`TODO` en `NewsletterFacade`). `GET /newsletters/{id}/stats` es un GET que **recalcula y guarda** los contadores antes de responder.
+- `POST /admin/landing-registrations/{id}/approve|reject`: **no envía ningún e-mail** (las llamadas están en `TODO` en `LandingRegistrationAdminService`), no comprueba el aforo del tipo de entrada, y un registro de otro tenant responde 400 (no 404). `GET /admin/landing-registrations` no está paginado y devuelve la entidad `Purchase` entera (nombres, e-mails, teléfonos, DNI, fecha de nacimiento, respuestas del formulario, líneas de pago): convendría un DTO.
+- `POST /campaigns/push-broadcasts`: la audiencia es siempre `ALL_APP_USERS`; el 429 del guard responde `{error, blocker, retryAfterSeconds}` (el resto de la API usa `retryAfter`); los nombres de los bloqueadores no están documentados; un plan sin `MODULE_SUPERAPP` responde 403 con el texto «Tu plan actual no incluye acceso…».
+- `POST /campaigns/{id}/sms/resend`: no hay importe en el preview; el `skipped` incluye los destinatarios que descarta `CampaignDedupGuard` (clave campaña + teléfono, TTL 24 h), así que un reenvío poco después del envío original puede saltarse muchos de los FAILED.
+- `POST /admin/whatsapp/templates/{id}/preview` devuelve nombre y e-mail del contacto de muestra (`userEmail`, `userDisplayName`); `PUT /{id}` reemplaza cabecera, pie y botones (lo que no se envía se pierde) y con `templateType` distinto de STANDARD cambia el tipo borrando el carrusel; los `422 whatsapp_template_invalid` traen la lista `violations`, de la que el cliente HTTP del MCP solo conserva el primer mensaje.
 
 ## Fase 4 — IA y analítica avanzada (lectura)
 

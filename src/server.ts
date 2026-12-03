@@ -63,6 +63,14 @@ import { registerAudienceOpsTools } from './tools/audience-ops.js';
 import { registerAudienceStatusTools } from './tools/audience-status.js';
 import { registerEventOpsTools } from './tools/event-ops.js';
 import { registerCouponReadTools } from './tools/coupons.js';
+import { registerWhatsAppTemplateReadTools } from './tools/whatsapp-templates-read.js';
+import { registerWhatsAppTemplateOpsTools } from './tools/whatsapp-templates-ops.js';
+import { registerChannelPreviewTool } from './tools/channel-preview.js';
+import { registerChannelSendTools } from './tools/channel-sends.js';
+import { registerNewsletterTools } from './tools/newsletters.js';
+import { registerSendingSetupTool } from './tools/sending-setup.js';
+import { registerRegistrationReadTools } from './tools/registrations-read.js';
+import { registerRegistrationOpsTools } from './tools/registrations-ops.js';
 import { registerCampaignHealthTools } from './tools/campaign-health.js';
 import { registerPaidMediaTools } from './tools/paid-media.js';
 import { registerShortUrlTools } from './tools/short-urls.js';
@@ -197,6 +205,13 @@ export interface CreateNeventServerOptions {
    * (`tenantId:userId`); READ tools are never limited.
    */
   writeRateLimit?: { limiter: WriteRateLimiter; key: string };
+
+  /**
+   * Mask personal data (sender e-mail addresses) in tool results. Defaults to `true` for restricted sessions
+   * (bearer-passthrough, which always sets `principalLog` and `toolFilter`, and read-only OAuth clients, which
+   * set `toolFilter`) and to `false` for unrestricted ones (OAuth Admin / Owner, stdio).
+   */
+  maskPersonalData?: boolean;
 }
 
 /**
@@ -296,6 +311,18 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
     registerAudienceStatusTools(server, dataClient, neventApiUrl);
     registerEventOpsTools(server, dataClient, neventApiUrl);
     registerCouponReadTools(server, dataClient, neventApiUrl);
+
+    // Coverage phase 3 (channels): WhatsApp templates and cost, push to the whole app, SMS resend,
+    // newsletter figures, landing registrations and the e-mail sending setup. Sends and the submission
+    // of a template to Meta are DELETE class (mandatory confirmation); the rest are READ or WRITE.
+    registerWhatsAppTemplateReadTools(server, dataClient, neventApiUrl);
+    registerWhatsAppTemplateOpsTools(server, dataClient, neventApiUrl);
+    registerChannelPreviewTool(server, dataClient, neventApiUrl);
+    registerChannelSendTools(server, dataClient, neventApiUrl);
+    registerNewsletterTools(server, dataClient, neventApiUrl);
+    registerSendingSetupTool(server, dataClient, neventApiUrl);
+    registerRegistrationReadTools(server, dataClient, neventApiUrl);
+    registerRegistrationOpsTools(server, dataClient, neventApiUrl);
   }
 
   // Sprint 2: MongoDB-backed tools — registered when mongoUri is provided
@@ -370,6 +397,7 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
     principalLog,
     writeRateLimit,
   } = options;
+  const maskPersonalData = options.maskPersonalData ?? (toolFilter !== undefined || principalLog !== undefined);
 
   const server = new McpServer(
     {
@@ -399,6 +427,7 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
     userId,
     getTenantId: () => principalLog?.effectiveTenantId ?? dataClient.activeTenantId ?? null,
     getHomeTenantId: () => providedSessionClients?.homeTenantId ?? null,
+    maskPersonalData,
   });
 
   // ---------------------------------------------------------------------------

@@ -67,6 +67,8 @@ import type { OperationMode } from './operation-mode.js';
  *   the one its own token grants.
  * - `nevent_export_coupons` — spreadsheet export with a signed download URL;
  *   the normal listing (`nevent_list_coupons`) stays exposed.
+ * - `nevent_list_registrations` — a list of people (landing registrations: masked
+ *   names and e-mails of attendees); the support bot has no use for it.
  */
 export const EXCLUDED_TOOLS_BEARER_PASSTHROUGH: ReadonlySet<string> = new Set([
   'nevent_list_tenants',
@@ -74,6 +76,8 @@ export const EXCLUDED_TOOLS_BEARER_PASSTHROUGH: ReadonlySet<string> = new Set([
   'nevent_reset_tenant',
   // Builds an XLSX in S3 and returns a signed URL: not for the support bot (decision 2026-12-03).
   'nevent_export_coupons',
+  // A list of people waiting for approval (masked, but still contact-level): not for the support bot (phase 3).
+  'nevent_list_registrations',
 ]);
 
 /**
