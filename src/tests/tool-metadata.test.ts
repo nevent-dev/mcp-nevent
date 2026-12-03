@@ -35,8 +35,8 @@ beforeAll(async () => {
 });
 
 describe('tool metadata completeness', () => {
-  it('lists all 73 tools', () => {
-    expect(tools).toHaveLength(73);
+  it('lists all 85 tools', () => {
+    expect(tools).toHaveLength(85);
   });
 
   it('every tool has a top-level title equal to annotations.title', () => {

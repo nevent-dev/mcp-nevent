@@ -122,6 +122,12 @@ export function projectEventDetails(raw: unknown): Record<string, unknown> {
     labels: description['labels'],
     venue: pick(venue, ['location', 'startDate', 'endDate', 'timezone', 'zoneName', 'openingTime', 'presaleStartDate']),
     minAge: event['minAge'],
+    // Support-assistant content (nevent_update_event_assistant_content replaces the FAQs as a whole: read them first).
+    accessRules: clip(event['accessRules'], 1500),
+    faqs: capList(asArray(event['faqs']), 30, (f) => ({
+      question: clip(asRecord(f)['question'], 300),
+      answer: clip(asRecord(f)['answer'], 1500),
+    })),
     publicRegistrationEnabled: event['publicRegistrationEnabled'],
     counts: {
       ticketTypes: asArray(event['tickets']).length,

@@ -132,8 +132,8 @@ describe('bearer-passthrough write policy over HTTP', () => {
     const { human, service } = principals();
     const h = await toolsFor(human);
     const s = await toolsFor(service);
-    // 48 = READ tools available without MONGODB_URI (56 with it).
-    expect(h.names).toHaveLength(48);
+    // 51 = READ tools available without MONGODB_URI (59 with it).
+    expect(h.names).toHaveLength(51);
     expect(s.names).toEqual(h.names);
     expect(h.names).not.toContain('nevent_create_campaign');
   });
@@ -143,13 +143,13 @@ describe('bearer-passthrough write policy over HTTP', () => {
     const { human, service } = principals();
     const h = await toolsFor(human);
     const s = await toolsFor(service);
-    // Without MONGODB_URI the template writes are not registered: 48 READ + 7 writes
-    // (the full 56 + 12 = 68 with Mongo is pinned in bearer-write-policy-snapshot.test.ts).
-    expect(h.names).toHaveLength(55);
+    // Without MONGODB_URI the template writes are not registered: 51 READ + 7 writes
+    // (the full 59 + 12 = 71 with Mongo is pinned in bearer-write-policy-snapshot.test.ts).
+    expect(h.names).toHaveLength(58);
     expect(h.names).toContain('nevent_schedule_campaign');
     expect(h.names).toContain('nevent_create_segment');
     expect(h.names).not.toContain('nevent_upload_image');
-    expect(s.names).toHaveLength(48);
+    expect(s.names).toHaveLength(51);
     expect(s.names).not.toContain('nevent_create_campaign');
   });
 

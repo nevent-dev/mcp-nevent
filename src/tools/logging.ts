@@ -313,6 +313,12 @@ const PII_PARAMS_BY_TOOL: Readonly<Record<string, readonly string[]>> = {
   nevent_get_contact: ['activity_query'],
   nevent_list_sales: ['search'],
   nevent_list_labels: ['search'],
+  // Phase 2 (actions). Whole params that are personal data or secrets: stored as [REDACTED].
+  // (FAQ text is not personal data; e-mails and phones inside it are masked like everywhere else.)
+  nevent_update_contact: ['personal_data', 'custom_fields'],
+  nevent_invite_attendees: ['invitees'],
+  nevent_ticket_support: ['email'],
+  nevent_create_coupons: ['code'],
 };
 
 const EMAIL_PATTERN = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;

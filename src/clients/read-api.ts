@@ -8,7 +8,7 @@
  * `NeventApiError` carrying the backend's machine code (`code`, `errorCode` or
  * `error.code`) and the plain-language permission guidance.
  *
- * Only GET (and the read-only POSTs of nev-data-api) are exposed here on purpose:
+ * Only GET (and the read-only POSTs of nev-data-api and nev-api's compute-only `compare`) are exposed here on purpose:
  * the tools built on this class can never change data.
  *
  * @module clients/read-api
@@ -68,6 +68,31 @@ export class ReadApi {
       ...(onUnauthorized ? { onUnauthorized } : {}),
     });
     return client.get<unknown>(path, params);
+  }
+
+  /**
+   * POST to a nev-api endpoint that only COMPUTES an answer (no body, query params only), e.g.
+   * `POST /segments/compare`. Reserved for such endpoints: anything that creates, changes,
+   * sends or deletes goes through `WriteApi`, which only WRITE/DELETE tools may use.
+   */
+  async nevApiComputePost(path: string, params?: ReadParams): Promise<unknown> {
+    const token = this.dataClient.getJwtToken();
+    if (!token) {
+      throw new NeventApiError({
+        type: 'authentication_error',
+        message: 'No JWT token available. Authentication is required to read this data.',
+        code: 'missing_token',
+      });
+    }
+    const onUnauthorized = this.dataClient.getOnUnauthorized();
+    const client = new BaseClient({
+      baseUrl: this.neventApiUrl,
+      jwtToken: token,
+      timeoutMs: TIMEOUTS.LONG_MS,
+      ...(onUnauthorized ? { onUnauthorized } : {}),
+    });
+    const response = await client.request<unknown>('POST', path, params !== undefined ? { params } : {});
+    return response.data;
   }
 
   /** GET against nev-data-api (auto-refreshes the token on 401); the response envelope is unwrapped. */

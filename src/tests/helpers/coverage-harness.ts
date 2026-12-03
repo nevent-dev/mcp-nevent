@@ -12,6 +12,11 @@ import { registerSalesTools } from '../../tools/sales.js';
 import { registerContactTools } from '../../tools/contacts.js';
 import { registerAudienceTools } from '../../tools/audience.js';
 import { registerEventTools } from '../../tools/events.js';
+import { registerCampaignOpsTools } from '../../tools/campaign-ops.js';
+import { registerAudienceOpsTools } from '../../tools/audience-ops.js';
+import { registerAudienceStatusTools } from '../../tools/audience-status.js';
+import { registerEventOpsTools } from '../../tools/event-ops.js';
+import { registerCouponReadTools } from '../../tools/coupons.js';
 
 export const API = 'https://api.nevent.es';
 export const DATA = 'https://data.nevent.es';
@@ -115,6 +120,19 @@ export function setupCoverage(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-j
   registerSalesTools(server as never, dataClient, API);
   registerContactTools(server as never, dataClient, API);
   registerAudienceTools(server as never, dataClient, API);
+  vi.stubGlobal('fetch', fetchImpl);
+  return { server, dataClient };
+}
+
+/** Register the phase 2 action tools (and their read companions) on a mock server and stub `fetch`. */
+export function setupOps(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt') {
+  const dataClient = new DataClient({ baseUrl: DATA, jwtToken: jwt }, 'tenant-xyz');
+  const server = makeMockServer();
+  registerCampaignOpsTools(server as never, dataClient, API);
+  registerAudienceOpsTools(server as never, dataClient, API);
+  registerAudienceStatusTools(server as never, dataClient, API);
+  registerEventOpsTools(server as never, dataClient, API);
+  registerCouponReadTools(server as never, dataClient, API);
   vi.stubGlobal('fetch', fetchImpl);
   return { server, dataClient };
 }

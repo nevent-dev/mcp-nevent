@@ -120,6 +120,33 @@ export const TOOL_OPERATIONS: Readonly<Record<string, OperationType>> = Object.f
   nevent_list_custom_fields: 'READ',
   nevent_list_labels: 'READ',
 
+  // Coverage phase 2 — actions (nev-api, role-checked there). Classification follows the strictest thing
+  // each tool can do, like nevent_schedule_campaign:
+  //  - DELETE: it can send to real people, change what the public sees, or cancel/stop a send. Needs FULL mode.
+  //  - WRITE:  it creates or edits data without sending or publishing anything.
+  // Not one of them is in BEARER_WRITE_ALLOWLIST_HUMAN (pinned by tests).
+  // nevent_campaign_action: pause / cancel / reschedule (resumes a paused send) / clone / stop.
+  nevent_campaign_action: 'DELETE',
+  // nevent_event_lifecycle: publish, hide, pause/resume sales and clone (the copy is created live): public-facing.
+  nevent_event_lifecycle: 'DELETE',
+  // nevent_invite_attendees: creates complimentary tickets and may e-mail the invitees.
+  nevent_invite_attendees: 'DELETE',
+  // nevent_ticket_support: resend e-mails a ticket; assign moves it to another person and e-mails them.
+  nevent_ticket_support: 'DELETE',
+  // nevent_update_event_assistant_content: what the support bot tells attendees.
+  nevent_update_event_assistant_content: 'WRITE',
+  // nevent_manage_labels / nevent_update_contact / nevent_manage_segment: audience data, nothing is sent.
+  nevent_manage_labels: 'WRITE',
+  nevent_update_contact: 'WRITE',
+  nevent_manage_segment: 'WRITE',
+  // nevent_create_coupons: discount codes (public once shared); creates records only.
+  nevent_create_coupons: 'WRITE',
+  // Read-only companions: coupon list/export link, segment overlap/usage (POST /segments/compare computes and saves nothing),
+  // import history/status (no contact data, no file links).
+  nevent_list_coupons: 'READ',
+  nevent_segment_analysis: 'READ',
+  nevent_import_status: 'READ',
+
   // Sprint 2: Template tools (read from MongoDB)
   nevent_list_templates: 'READ',
   nevent_get_template: 'READ',

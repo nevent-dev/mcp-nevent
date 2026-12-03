@@ -31,6 +31,9 @@ const IDEMPOTENT_WRITES: ReadonlySet<string> = new Set([
   'nevent_update_short_url',
   'nevent_delete_image',
   'nevent_reset_tenant',
+  // Phase 2: set the same values again and nothing changes (consents, personal data, assistant content).
+  'nevent_update_contact',
+  'nevent_update_event_assistant_content',
 ]);
 
 /**
