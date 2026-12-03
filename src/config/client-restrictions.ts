@@ -53,6 +53,10 @@ import { logger } from '../logger.js';
  *   (product decision 2026-12-03). The normal listing, `nevent_list_coupons`,
  *   stays available.
  *
+ * - `nevent_list_registrations` — contact-level list (landing registrations,
+ *   masked attendee names and e-mails) waiting for an approval that a
+ *   read-only client cannot give anyway (coverage phase 3).
+ *
  * `nevent_segment_execute` (full paginated contact list, PII) is deliberately
  * NOT excluded: the product owner decided on 2026-10-27 that restricted
  * clients may use it. To revert, add `'nevent_segment_execute'` back to this
@@ -63,6 +67,7 @@ export const EXCLUDED_TOOLS_READONLY_CLIENT: ReadonlySet<string> = new Set([
   'nevent_switch_tenant',
   'nevent_reset_tenant',
   'nevent_export_coupons',
+  'nevent_list_registrations',
 ]);
 
 /**

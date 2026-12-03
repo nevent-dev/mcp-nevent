@@ -41,6 +41,8 @@ const ALWAYS_OUT = [
   'nevent_list_tenants',
   // Signed download URL of an XLSX built in S3: not for the support bot (decision 2026-12-03).
   'nevent_export_coupons',
+  // Contact-level list (masked registrants): not for the support bot (coverage phase 3).
+  'nevent_list_registrations',
 ];
 
 const allTools = Object.keys(TOOL_OPERATIONS);

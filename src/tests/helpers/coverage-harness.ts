@@ -17,6 +17,14 @@ import { registerAudienceOpsTools } from '../../tools/audience-ops.js';
 import { registerAudienceStatusTools } from '../../tools/audience-status.js';
 import { registerEventOpsTools } from '../../tools/event-ops.js';
 import { registerCouponReadTools } from '../../tools/coupons.js';
+import { registerWhatsAppTemplateReadTools } from '../../tools/whatsapp-templates-read.js';
+import { registerWhatsAppTemplateOpsTools } from '../../tools/whatsapp-templates-ops.js';
+import { registerChannelPreviewTool } from '../../tools/channel-preview.js';
+import { registerChannelSendTools } from '../../tools/channel-sends.js';
+import { registerNewsletterTools } from '../../tools/newsletters.js';
+import { registerSendingSetupTool } from '../../tools/sending-setup.js';
+import { registerRegistrationReadTools } from '../../tools/registrations-read.js';
+import { registerRegistrationOpsTools } from '../../tools/registrations-ops.js';
 
 export const API = 'https://api.nevent.es';
 export const DATA = 'https://data.nevent.es';
@@ -133,6 +141,22 @@ export function setupOps(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt') 
   registerAudienceStatusTools(server as never, dataClient, API);
   registerEventOpsTools(server as never, dataClient, API);
   registerCouponReadTools(server as never, dataClient, API);
+  vi.stubGlobal('fetch', fetchImpl);
+  return { server, dataClient };
+}
+
+/** Register the phase 3 channel tools on a mock server and stub `fetch`. */
+export function setupChannels(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt') {
+  const dataClient = new DataClient({ baseUrl: DATA, jwtToken: jwt }, 'tenant-xyz');
+  const server = makeMockServer();
+  registerWhatsAppTemplateReadTools(server as never, dataClient, API);
+  registerWhatsAppTemplateOpsTools(server as never, dataClient, API);
+  registerChannelPreviewTool(server as never, dataClient, API);
+  registerChannelSendTools(server as never, dataClient, API);
+  registerNewsletterTools(server as never, dataClient, API);
+  registerSendingSetupTool(server as never, dataClient, API);
+  registerRegistrationReadTools(server as never, dataClient, API);
+  registerRegistrationOpsTools(server as never, dataClient, API);
   vi.stubGlobal('fetch', fetchImpl);
   return { server, dataClient };
 }

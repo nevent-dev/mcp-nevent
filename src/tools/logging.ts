@@ -323,6 +323,8 @@ const PII_PARAMS_BY_TOOL: Readonly<Record<string, readonly string[]>> = {
   nevent_invite_attendees: ['invitees'],
   nevent_ticket_support: ['email'],
   nevent_create_coupons: ['code'],
+  // Phase 3 (channels). Template example values should be made up, but a model may type a real contact: not stored.
+  nevent_manage_whatsapp_template: ['variable_examples'],
 };
 
 const MAX_MASK_DEPTH = 6;
