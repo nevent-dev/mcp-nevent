@@ -62,6 +62,7 @@ import { PaidMediaClient } from './clients/paid-media-client.js';
 import { ShortUrlClient } from './clients/short-url-client.js';
 import { MediaClient } from './clients/media-client.js';
 import { TemplateClient } from './clients/template-client.js';
+import { applyCallObservability } from './tools/call-observability.js';
 import { createToolCallLogger, applyLoggingToServer, type BearerPrincipalLogContext } from './tools/logging.js';
 import { applyWriteRateLimit, type WriteRateLimiter } from './tools/write-rate-limit.js';
 import { registerHelpTool } from './tools/help.js';
@@ -237,6 +238,17 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
     { name: 'nevent-mcp', version: '1.0.0' },
     { instructions: NEVENT_MCP_INSTRUCTIONS }
   );
+
+  // ---------------------------------------------------------------------------
+  // Per-invocation observability (always on): one `Tool call` log line per
+  // invocation and the call context that tags `Upstream API error` logs with
+  // tool/userId/tenantId. Applied FIRST so it is the outermost wrapper.
+  // ---------------------------------------------------------------------------
+  applyCallObservability(server, {
+    userId,
+    getTenantId: () => principalLog?.effectiveTenantId ?? dataClient.activeTenantId ?? null,
+    getHomeTenantId: () => providedSessionClients?.homeTenantId ?? null,
+  });
 
   // ---------------------------------------------------------------------------
   // Tool call logging
