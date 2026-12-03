@@ -81,8 +81,8 @@ The reviewer account has `STANDARD` operation mode, which allows creating segmen
 ## Operation modes available
 
 - `READ_ONLY` (default for new connections) — only data retrieval
-- `STANDARD` (reviewer account) — adds create/update of segments, templates
-- `FULL` — adds campaign sending; not exposed to reviewer account
+- `STANDARD` (reviewer account) — adds create/update of segments, templates, labels, contact edits, coupons and event assistant content
+- `FULL` — adds everything that sends, cancels or publishes (campaign sending and actions, event publish / hide / pause sales, invitations, ticket resend / assign); not exposed to reviewer account. Each of those asks for an explicit `confirmed` from the user before it changes anything
 
 ## Privacy and data handling
 
@@ -99,6 +99,6 @@ The reviewer account has `STANDARD` operation mode, which allows creating segmen
 
 ## Reference
 
-- Full tool inventory: <https://help.nevent.ai/en/nevent-ai/developers/tools/> (73 tools)
+- Full tool inventory: <https://help.nevent.ai/en/nevent-ai/developers/tools/> (85 tools)
 - npm package: https://www.npmjs.com/package/mcp-nevent
 - MCP Registry entry: io.github.nevent-dev/mcp-nevent
