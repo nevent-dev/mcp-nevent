@@ -1219,15 +1219,9 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
       // Authenticated path (unchanged behaviour)
       // ------------------------------------------------------------------
 
-      // Request on an existing session. An id the server does not know
-      // (expired, terminated, or lost in a restart/deploy) gets 404 per the
-      // streamable HTTP spec so the client re-initialises.
-      if (sessionId) {
-        const existingSession = findSession(sessionId);
-        if (!existingSession) {
-          sendSessionNotFound(res);
-          return;
-        }
+      // Reuse existing session transport
+      const existingSession = findSession(sessionId);
+      if (sessionId && existingSession) {
         if (!callerOwnsSession(req, sessionId)) {
           res.status(403).json({
             jsonrpc: '2.0',
@@ -1241,8 +1235,8 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
         return;
       }
 
-      // New initialization request — has no session ID (handled above otherwise)
-      if (isInitializeRequest(req.body)) {
+      // New initialization request — must not have a session ID
+      if (!sessionId && isInitializeRequest(req.body)) {
         // ------------------------------------------------------------------
         // Per-session DataClient: authenticate as the logged-in user.
         //
@@ -1378,6 +1372,14 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
 
         // Handle the initialization request
         await transport.handleRequest(req, res, req.body);
+        return;
+      }
+
+      // A session id the server does not know (expired, terminated, or lost in
+      // a restart/deploy): 404 per the streamable HTTP spec so the client
+      // re-initialises.
+      if (sessionId) {
+        sendSessionNotFound(res);
         return;
       }
 
