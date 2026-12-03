@@ -23,6 +23,10 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 - **Sales and editions (2 tools):** nevent_list_sales | nevent_list_editions
 - **Contacts (3 tools):** nevent_search_contacts | nevent_get_contact (profile, purchases, events, event activity, attendance, interactions) | nevent_fan_stats (totals, top fans)
 - **Audience (3 tools):** nevent_audience_reach | nevent_list_custom_fields | nevent_list_labels
+- **Audience changes (3 tools):** nevent_manage_labels (create / assign / unassign) | nevent_update_contact (personal data, custom fields, consents of ONE contact) | nevent_manage_segment (clone / refresh)
+- **Audience analysis (2 tools):** nevent_segment_analysis (rough overlap estimate of two segments on their first 100 contacts, campaigns using one) | nevent_import_status (contact imports: history, status)
+- **Campaign actions (1 tool):** nevent_campaign_action (pause, cancel, reschedule, clone, stop)
+- **Event actions (7 tools):** nevent_event_lifecycle (publish, hide, pause sales, clone) | nevent_update_event_assistant_content (chatbot FAQs) | nevent_create_coupons | nevent_list_coupons | nevent_export_coupons (spreadsheet link; not offered to the support bot or read-only connections) | nevent_invite_attendees | nevent_ticket_support (resend, assign)
 - **Templates (8 tools):** nevent_list_templates | nevent_get_template | nevent_create_template | nevent_update_template | nevent_clone_template | nevent_rename_template | nevent_preview_template | nevent_send_test_template
 - **Deliverability (2 tools):** nevent_get_sending_profile | nevent_get_suppressions_summary
 - **Paid Media (11 tools):** nevent_paid_ads_status | nevent_paid_ads_health | nevent_list_paid_campaigns | nevent_get_paid_campaign_insights | nevent_paid_attribution | nevent_list_paid_ad_groups | nevent_get_paid_ad_group_comparative_stats | nevent_get_paid_ad_group_targeting | nevent_list_paid_ads | nevent_get_paid_ad_creative | nevent_get_paid_ad_group_insights
@@ -37,7 +41,9 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 - **Campañas / Mis campañas** (envíos, newsletters) → campaigns tools · **Plantillas** → templates tools · **Segmentos** (audiencias) → segments tools
 - **Fans / Contactos** (Audiencia) → nevent_search_contacts, nevent_get_contact, nevent_fan_stats · **Ventas** (Contenido) → nevent_list_sales · **Ediciones** → nevent_list_editions · **Carpetas / Etiquetas** → nevent_list_labels · **Campos personalizados** → nevent_list_custom_fields
 - **Analytics**, **Paid Ads**, **Experiencias/Eventos**, **Biblioteca de medias** → analytics, paid media, events, media tools
+- **Cupones** → nevent_create_coupons, nevent_list_coupons, nevent_export_coupons · **Invitaciones / entradas de cortesía** → nevent_invite_attendees · **Reenviar entrada / cambiar titular** → nevent_ticket_support · **Publicar / ocultar evento, pausar ventas** → nevent_event_lifecycle · **FAQ del evento** → nevent_update_event_assistant_content · **Pausar / cancelar / reprogramar / detener campaña** → nevent_campaign_action · **Editar fan, consentimientos** → nevent_update_contact · **Etiquetar** → nevent_manage_labels · **Duplicar segmento, solape** → nevent_manage_segment, nevent_segment_analysis · **Importar contactos** → nevent_import_status
 - Tools that create or change data need the Admin or Owner role in the organization. Just call them; never tell the user to "activate a mode".
+- **Confirmation:** actions with real-world effect (send, cancel, stop, publish, hide, invite, resend, consent changes) change NOTHING until the user has explicitly agreed to that action and you repeat the call with confirmed=true; never set it on your own. Their first call without it returns what would happen: show that to the user.
 
 ## Common workflows
 1. **"How are my paid ads doing?"** → nevent_paid_ads_status → nevent_paid_ads_health → nevent_list_paid_campaigns → nevent_get_paid_campaign_insights → nevent_paid_attribution
@@ -55,6 +61,9 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 13. **"Find a customer and what they bought"** → nevent_search_contacts → nevent_get_contact(view=profile | purchases | events | event_activity | attendance | interactions); a specific sale → nevent_list_sales(search or purchase_id)
 14. **"How many people will this reach, by channel?"** → nevent_list_segments → nevent_audience_reach(segment_ids, channels) before nevent_create_campaign
 15. **"Who are our best fans?"** → nevent_fan_stats(view=top_fans, rank_by=total_spent | experiences)
+16. **"Pause / cancel / move / stop a campaign"** → nevent_get_campaign → nevent_campaign_action(action=...) → show the user what it returns → repeat with confirmed=true only after they agree
+17. **"Publish or hide an event / pause its sales"** → nevent_get_event(view=details) → nevent_event_lifecycle(action=publish | hide | unhide | set_state) with the user's explicit yes
+18. **"Invite people / resend a ticket"** → nevent_get_event(view=tickets) → nevent_invite_attendees(notify_invitees decided with the user); nevent_list_sales(purchase_id) → nevent_ticket_support
 
 ## MANDATORY: Analytics query rules
 - ALWAYS call nevent_analytics_table_schema BEFORE querying to discover exact field names. NEVER guess.

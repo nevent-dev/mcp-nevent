@@ -50,6 +50,10 @@ import { MongoClient, type Collection } from 'mongodb';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { DataClient } from '../clients/data-client.js';
 import { TIMEOUTS } from '../config/timeouts.js';
+import { maskPiiInString } from '../pii-mask.js';
+
+// Re-exported: the masking lives in `pii-mask.ts` so the HTTP clients can use it without loading this module (and the MongoDB driver).
+export { maskPiiInString };
 
 // ---------------------------------------------------------------------------
 // Document shape
@@ -313,27 +317,15 @@ const PII_PARAMS_BY_TOOL: Readonly<Record<string, readonly string[]>> = {
   nevent_get_contact: ['activity_query'],
   nevent_list_sales: ['search'],
   nevent_list_labels: ['search'],
+  // Phase 2 (actions). Whole params that are personal data or secrets: stored as [REDACTED].
+  // (FAQ text is not personal data; e-mails and phones inside it are masked like everywhere else.)
+  nevent_update_contact: ['personal_data', 'custom_fields'],
+  nevent_invite_attendees: ['invitees'],
+  nevent_ticket_support: ['email'],
+  nevent_create_coupons: ['code'],
 };
 
-const EMAIL_PATTERN = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
-/** A run of digits that may be separated by spaces, dots, dashes or parentheses; checked by `maskPhones`. */
-const PHONE_CANDIDATE = /(?<![\w-])\+?\d[\d ().-]{5,}\d(?![\w-])/g;
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_MASK_DEPTH = 6;
-
-/** Replace phone-like numbers (8 to 15 digits, not a plain date) by `[phone]`. */
-function maskPhones(text: string): string {
-  return text.replace(PHONE_CANDIDATE, (match) => {
-    const digits = match.replace(/\D/g, '').length;
-    if (digits < 8 || digits > 15 || ISO_DATE.test(match)) return match;
-    return '[phone]';
-  });
-}
-
-/** Replace e-mail addresses and phone numbers inside a string by `[email]` / `[phone]`. */
-export function maskPiiInString(text: string): string {
-  return maskPhones(text.replace(EMAIL_PATTERN, '[email]'));
-}
 
 /** Mask e-mails and phones in every string of `value`, to a bounded depth. Returns a copy. */
 function maskPiiDeep(value: unknown, depth: number): unknown {
@@ -572,8 +564,9 @@ export function applyLoggingToServer(
           const error = parsed['error'] as Record<string, unknown> | undefined;
           if (error) {
             errorCode = typeof error['code'] === 'string' ? error['code'] : null;
+            // Mask BEFORE slicing: a cut in the middle of an address would leave a fragment the pattern no longer matches.
             errorMessage = typeof error['message'] === 'string'
-              ? error['message'].slice(0, 200)
+              ? maskPiiInString(error['message']).slice(0, 200)
               : null;
           }
         } catch {

@@ -39,6 +39,8 @@ const ALWAYS_OUT = [
   'nevent_reset_tenant',
   'nevent_switch_tenant',
   'nevent_list_tenants',
+  // Signed download URL of an XLSX built in S3: not for the support bot (decision 2026-12-03).
+  'nevent_export_coupons',
 ];
 
 const allTools = Object.keys(TOOL_OPERATIONS);

@@ -58,6 +58,11 @@ import { registerEventDetailTool } from './tools/event-detail.js';
 import { registerSalesTools } from './tools/sales.js';
 import { registerContactTools } from './tools/contacts.js';
 import { registerAudienceTools } from './tools/audience.js';
+import { registerCampaignOpsTools } from './tools/campaign-ops.js';
+import { registerAudienceOpsTools } from './tools/audience-ops.js';
+import { registerAudienceStatusTools } from './tools/audience-status.js';
+import { registerEventOpsTools } from './tools/event-ops.js';
+import { registerCouponReadTools } from './tools/coupons.js';
 import { registerCampaignHealthTools } from './tools/campaign-health.js';
 import { registerPaidMediaTools } from './tools/paid-media.js';
 import { registerShortUrlTools } from './tools/short-urls.js';
@@ -282,6 +287,15 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
     registerSalesTools(server, dataClient, neventApiUrl);
     registerContactTools(server, dataClient, neventApiUrl);
     registerAudienceTools(server, dataClient, neventApiUrl);
+
+    // Coverage phase 2 (actions): campaign actions, labels, contact edits, segment maintenance,
+    // event lifecycle, assistant content, coupons, invitations and ticket support (WRITE / DELETE),
+    // plus the read tools that go with them (coupons, segment analysis, import status).
+    registerCampaignOpsTools(server, dataClient, neventApiUrl);
+    registerAudienceOpsTools(server, dataClient, neventApiUrl);
+    registerAudienceStatusTools(server, dataClient, neventApiUrl);
+    registerEventOpsTools(server, dataClient, neventApiUrl);
+    registerCouponReadTools(server, dataClient, neventApiUrl);
   }
 
   // Sprint 2: MongoDB-backed tools — registered when mongoUri is provided
@@ -332,6 +346,8 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
  * - Deliverability tools (2 tools): Registered when mongoUri is provided.
  * - Campaign actions (2 tools): Registered when neventApiUrl is provided.
  * - Events + sales + contacts + audience (11 tools): Registered when neventApiUrl is provided.
+ * - Phase 2 actions (12 tools: campaign action, labels, contact edit, segment maintenance and analysis,
+ *   import status, event lifecycle, assistant content, coupons x2, invitations, ticket support): Registered when neventApiUrl is provided.
  * - Paid media tools (11 tools): Registered when paidMediaClient is provided.
  * - Short URL tools (10 tools): Registered when shortUrlClient is provided.
  * - Media library tools (3 tools): Registered when neventApiUrl is provided.

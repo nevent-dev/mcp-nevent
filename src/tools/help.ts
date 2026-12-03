@@ -33,7 +33,8 @@ Available topics:
 - **media** — Image upload, list, and delete tools guide
 - **events** — Event list, one event in depth, sales provenance, sales list and editions guide
 - **contacts** — Contact search, contact detail views and fan statistics guide
-- **audience** — Audience reach, custom fields and labels guide
+- **audience** — Audience reach, custom fields, labels, contact edits, segment maintenance and import status guide
+- **actions** — Tools that change things (campaign actions, event lifecycle, invitations, tickets, coupons, assistant content): confirmation rules and what each one does
 
 Call nevent_help with topic="<name>" for detailed guidance on any category.
 
@@ -49,9 +50,18 @@ Users speak in the names of the admin panel (Spanish or English). Map them like 
 | Fans / Contactos (Audiencia > Fans) | contactos, clientes, asistentes, ficha del fan | nevent_search_contacts, nevent_get_contact, nevent_fan_stats (top fans), nevent_segment_execute — topic contacts |
 | Ventas (Contenido > Ventas) | compras, pedidos, transacciones | nevent_list_sales; origen de las ventas: nevent_event_sales_provenance — topic events |
 | Ediciones / Editions (Contenido) | edición de un festival | nevent_list_editions — topic events |
-| Carpetas / Etiquetas / Labels | tags | nevent_list_labels — topic audience |
+| Carpetas / Etiquetas / Labels | tags, etiquetar, quitar etiqueta | nevent_list_labels, nevent_manage_labels — topic audience |
 | Campos personalizados / Custom fields (Ajustes) | propiedades de contacto | nevent_list_custom_fields — topic audience |
 | Alcance de audiencia | cuántos reciben, contactables por canal | nevent_audience_reach — topic audience |
+| Editar contacto / consentimientos (Audiencia > Fans > ficha) | modificar datos del fan, baja de email, no molestar | nevent_update_contact — topic audience |
+| Duplicar / recalcular segmento, solape de audiencias | clonar segmento, actualizar segmento, dónde se usa | nevent_manage_segment, nevent_segment_analysis — topic audience |
+| Importar contactos (Audiencia > Importar) | carga de fans, subir CSV, filas rechazadas | nevent_import_status — topic audience |
+| Pausar / cancelar / reprogramar / duplicar / detener campaña | acciones de un envío | nevent_campaign_action — topic actions |
+| Publicar / ocultar evento, pausar ventas, duplicar evento | evento visible, ventas abiertas | nevent_event_lifecycle — topic actions |
+| Cupones / códigos de descuento | códigos promo, promocionales | nevent_create_coupons, nevent_list_coupons, nevent_export_coupons — topic actions |
+| Invitaciones / entradas de cortesía | lista de invitados, invitar asistentes | nevent_invite_attendees — topic actions |
+| Reenviar entrada / cambiar titular | atención al cliente, reasignar ticket | nevent_ticket_support — topic actions |
+| FAQ del evento / asistente del evento | preguntas frecuentes, normas de acceso, edad mínima | nevent_update_event_assistant_content — topic actions |
 | Analytics (Campañas > Analytics) | informes, estadísticas, métricas | nevent_analytics_query, nevent_campaign_report — topic analytics |
 | Paid Ads | anuncios, publicidad de pago, Meta/Google/TikTok Ads | topic paid_media |
 | Experiencias / Eventos (Contenido) | eventos, entradas, asistentes, lineup, valoraciones | nevent_list_events, nevent_get_event, nevent_event_sales_provenance — topic events |
@@ -59,7 +69,7 @@ Users speak in the names of the admin panel (Spanish or English). Map them like 
 | Entregabilidad (pestaña de una campaña) | rebotes, bajas, spam | nevent_get_campaign_deliverability, nevent_get_campaign_unsubscribes |
 
 ## Permissions in plain words
-Tools that create or change data (create/update/schedule/upload) work for users with the Admin or Owner role in their organization. If a call is refused with \`forbidden\`, tell the user they lack that role (the Owner of their organization can change it in the admin panel) or that they may be signed in with another account. There is no mode or setting for the user to activate.
+Tools that create or change data (create/update/schedule/upload, campaign and event actions, invitations) work for users with the Admin or Owner role in their organization. If a call is refused with \`forbidden\`, tell the user they lack that role (the Owner of their organization can change it in the admin panel) or that they may be signed in with another account. There is no mode or setting for the user to activate.
 `.trim();
 
 const HELP_WORKFLOWS = `
@@ -111,6 +121,27 @@ nevent_list_segments → nevent_audience_reach(segment_ids=[...], channels=[EMAI
 
 ## 15. "Who are our best fans?"
 nevent_fan_stats(view=top_fans, rank_by=total_spent, page_size=10) → nevent_get_contact(user_id) for one of them
+
+## 16. "Pause / cancel / move / stop a campaign"
+nevent_get_campaign(campaign_id) to see its status → nevent_campaign_action(campaign_id, action=pause | cancel | reschedule | clone | stop). cancel, stop and reschedule: the first call (no confirmed) returns what would happen; show it to the user and, only if they agree, repeat with confirmed=true. A paused campaign is resumed with action=reschedule and a new scheduled_time.
+
+## 17. "Publish / hide an event, or pause its sales"
+nevent_get_event(event_id, view=details) → nevent_event_lifecycle(event_id, action=publish | hide | unhide | set_state(state=PAUSED|ACTIVE) | clone). Always show the user the event name and the effect; confirmed=true only after they agree.
+
+## 18. "Invite people to an event"
+nevent_get_event(event_id, view=tickets) for the ticket_type_id → ask the user whether to e-mail the invitees → nevent_invite_attendees(event_id, ticket_type_id, invitees=[{email, quantity?}], notify_invitees, confirmed=true). The answer lists each result: do not retry the ones already invited.
+
+## 19. "Someone did not receive their ticket"
+nevent_list_sales(search=<email>) → nevent_list_sales(purchase_id) for the ticket id → nevent_ticket_support(action=resend, ticket_id, confirmed=true); to move it to another person: action=assign with email.
+
+## 20. "Create discount codes"
+nevent_list_events → nevent_create_coupons(event_id, discount_type, discount_value, quantity | code, uses_limit) → nevent_list_coupons(event_id) to check; the spreadsheet link is nevent_export_coupons(event_id), which the support assistant and read-only connections do not have (tell the user: the export is only available to administrators from the admin panel, or with Claude/ChatGPT connected with their own account).
+
+## 21. "Tag a contact, fix their data or unsubscribe them"
+nevent_search_contacts(query) → nevent_list_labels → nevent_manage_labels(action=assign, label_id, entity_type=users, entity_id) / nevent_update_contact(user_id, personal_data | custom_fields | communication_preferences, confirmed=true for consents).
+
+## 22. "Did my contact import work?"
+nevent_import_status(view=history) → nevent_import_status(view=status, job_id) while it runs. Rejected rows are downloaded from the admin, not here.
 `.trim();
 
 const HELP_ERRORS = `
@@ -400,10 +431,17 @@ const HELP_CONTACTS = `
 const HELP_AUDIENCE = `
 # Audience Tools Guide
 
-## Tools (read-only)
+## Tools that read
 - nevent_audience_reach(segment_ids?, definitions?, channels?, consent_mode?) — combined reach (UNION, up to 20 segments) and contactability per channel. Sends and saves nothing
 - nevent_list_custom_fields(view?, property_name?, limit?) — definitions (default), usage (fields that hold data + record counts) or values (samples of one field)
 - nevent_list_labels(view?, label_id?, search?, tenant_only?, page?, page_size?) — labels («Carpetas»): list, or users / events / campaigns / segments filed under one label
+- nevent_segment_analysis(view, segment_id, other_segment_id?) — rough overlap estimate of two segments (first 100 contacts of each), or which campaigns use one
+- nevent_import_status(view?, job_id?, page?, page_size?) — contact imports of the last 10 days (counts, reasons, sync) or one import live. Never returns contact data or file links
+
+## Tools that change data (Admin or Owner role)
+- nevent_manage_labels(action=create|assign|unassign, value | label_id + entity_type + entity_id) — one item per call; entity_type is events, users, campaigns, segments, templates, merch or subscribers
+- nevent_update_contact(user_id, personal_data?, custom_fields?, communication_preferences?, confirmed?) — edits ONE contact. Consents (email, push, sms and whatsapp can only be DISABLED; this connector never grants or re-enables consent, the fan does that themselves) and clearing a value need confirmed=true after the user agreed. The e-mail cannot be edited
+- nevent_manage_segment(action=clone|refresh, segment_id, name?, label?, description?) — clone makes a copy (name required); refresh recalculates the segment's data (heavy: once, then wait)
 
 ## Reading nevent_audience_reach
 - unique_total: distinct contacts of the union. eligible: contactable per channel for the consent_mode. eligible_any_channel / ineligible_all_channels: reachable on at least one / none of the channels asked
@@ -413,6 +451,31 @@ const HELP_AUDIENCE = `
 ## Segment spend criteria in another currency
 - A spend criterion (total_spent, edition_spent, average spend) accepts threshold_currency (ISO 4217, e.g. "SAR"): each fan's spend is valued in that currency before comparing with value. Allowed currencies: EUR or the organization's reporting currency (nevent_get_regional_settings)
 - Errors: THRESHOLD_CURRENCY_NOT_APPLICABLE (criterion without an amount), THRESHOLD_CURRENCY_NOT_SUPPORTED (currency not available), THRESHOLD_CURRENCY_NOT_AVAILABLE (not built in this environment)
+`.trim();
+
+const HELP_ACTIONS = `
+# Action Tools Guide (tools that change things)
+
+All of them need the Admin or Owner role in the organization (nev-api enforces it) and act on the organization of the session. Never set a confirmation parameter on your own: show the user what will happen, wait for their yes, then repeat the call with it.
+
+## How confirmation works
+- confirmed=true is required (and, when missing, the call changes NOTHING and returns what would happen plus facts about the target) for: nevent_campaign_action cancel / stop / reschedule; nevent_event_lifecycle every action; nevent_update_contact consents and clearing values; nevent_update_event_assistant_content faqs
+- nevent_invite_attendees and nevent_ticket_support take confirmed as the literal true in the schema (there is no preview call): ask the user first
+
+## Tools
+- nevent_campaign_action(campaign_id, action) — pause (hold a SCHEDULED campaign), cancel (never send; SCHEDULED or PAUSED), reschedule (new scheduled_time; a PAUSED campaign goes back to SCHEDULED, which is how to resume), clone (new DRAFT, optional name), stop (halt a sending campaign; what was sent cannot be recalled; optional reason). To create or send use nevent_create_campaign / nevent_schedule_campaign
+- nevent_event_lifecycle(event_id, action) — publish (DRAFT to live, no unpublish), hide / unhide (public listings), set_state (state=PAUSED stops sales, ACTIVE resumes; not for DRAFT), clone (the copy is created LIVE and on sale, not a draft). There is no draft creation here and event content is edited in the admin
+- nevent_update_event_assistant_content(event_id, min_age?, access_rules?, faqs?) — what the support assistant tells attendees. faqs REPLACES the whole list: read the current ones with nevent_get_event (view details), send the full final list
+- nevent_create_coupons(event_id, discount_type, discount_value, code | quantity, uses_limit?, restricted_*) — percentage 0-100 or fixed in WHOLE euros; code = one coupon, quantity (1-100) = generated codes (bulk needs uses_limit >= 1). 100 percent means free tickets A high-risk coupon (100 percent, a fixed discount covering a whole ticket price, unlimited uses on a single coupon, more than 1000 uses in bulk) needs confirmed=true after the user agreed; the first call without it creates nothing.
+- nevent_list_coupons(event_id, page?, page_size?, sort_by?, sort_dir?) — read the coupons
+- nevent_export_coupons(event_id) — temporary spreadsheet link of all the coupons. Not offered to the support assistant nor to read-only connections
+- nevent_invite_attendees(event_id, ticket_type_id, invitees[], notify_invitees, confirmed=true) — complimentary tickets; up to 25 people, processed one by one with a per-person result; notify_invitees decides whether they are e-mailed now Someone who already has a ticket is skipped unless allow_duplicates=true (nev-api would otherwise issue another ticket); on a partial result retry only the failed / not_attempted ones.
+- nevent_ticket_support(action=resend|assign, ticket_id, email?, confirmed=true) — resend goes to the current owner at the address the ticket has; assign moves the ticket to the new email
+
+## Partial results
+nevent_invite_attendees and nevent_update_contact can finish only partly. The answer (or the error) says what was applied; never repeat what already worked.
+
+## Roles required: ADMIN | OWNER | SUPERADMIN
 `.trim();
 
 const HELP_PAID_MEDIA = `
@@ -540,7 +603,7 @@ Maximum decoded size: 5 MB.
 
 type HelpTopic = 'workflows' | 'errors' | 'tenants' | 'analytics' | 'segments' |
   'campaigns' | 'templates' | 'deliverability' | 'paid_media' | 'short_urls' | 'media' | 'events' |
-  'contacts' | 'audience';
+  'contacts' | 'audience' | 'actions';
 
 function getHelpContent(topic?: string): string {
   switch (topic as HelpTopic | undefined) {
@@ -558,6 +621,7 @@ function getHelpContent(topic?: string): string {
     case 'events':        return HELP_EVENTS;
     case 'contacts':      return HELP_CONTACTS;
     case 'audience':      return HELP_AUDIENCE;
+    case 'actions':       return HELP_ACTIONS;
     default:              return HELP_INDEX;
   }
 }
@@ -583,11 +647,12 @@ const HelpSchema = {
       'events',
       'contacts',
       'audience',
+      'actions',
     ])
     .optional()
     .describe(
       'Topic to get guidance on. Omit to get an index of all available topics. ' +
-      'Values: workflows | errors | tenants | analytics | segments | campaigns | templates | deliverability | paid_media | short_urls | media | events'
+      'Values: workflows | errors | tenants | analytics | segments | campaigns | templates | deliverability | paid_media | short_urls | media | events | contacts | audience | actions'
     ),
 };
 

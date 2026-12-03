@@ -13,6 +13,7 @@
 import type { QueryParamValue, HttpResponse } from '../types/common.js';
 import type { NeventError } from '../types/common.js';
 import { logger } from '../logger.js';
+import { maskPiiInString } from '../pii-mask.js';
 import { getToolCallLogFields } from '../call-context.js';
 import { FORBIDDEN_GUIDANCE, UNAUTHORIZED_GUIDANCE, appendPermissionGuidance } from './permission-guidance.js';
 
@@ -346,9 +347,9 @@ export class BaseClient {
   ): NeventApiError {
     // Log the error for debugging — this is the only place where upstream API errors surface.
     // Context (tool, userId, tenantId) comes from the tool invocation in flight so a 4xx/5xx
-    // can be attributed to a user and a tool. Ids only: no emails, tokens or request bodies.
+    // can be attributed to a user and a tool. Ids only: no request bodies; the upstream error body is logged with e-mails and phones masked (it can quote the person the call was about).
     logger.error(
-      { ...getToolCallLogFields(), method, status, path, body: JSON.stringify(body)?.slice(0, 500) },
+      { ...getToolCallLogFields(), method, status, path, body: maskPiiInString(JSON.stringify(body) ?? '').slice(0, 500) },
       'Upstream API error'
     );
 

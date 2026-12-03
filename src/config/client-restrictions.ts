@@ -48,6 +48,11 @@ import { logger } from '../logger.js';
  *   discover or switch to another tenant. `switch`/`reset` also mutate the
  *   user record for SUPERADMINs.
  *
+ * - `nevent_export_coupons` — builds an XLSX in S3 and hands out a signed
+ *   download URL; not available to the support bot nor to read-only clients
+ *   (product decision 2026-12-03). The normal listing, `nevent_list_coupons`,
+ *   stays available.
+ *
  * `nevent_segment_execute` (full paginated contact list, PII) is deliberately
  * NOT excluded: the product owner decided on 2026-10-27 that restricted
  * clients may use it. To revert, add `'nevent_segment_execute'` back to this
@@ -57,6 +62,7 @@ export const EXCLUDED_TOOLS_READONLY_CLIENT: ReadonlySet<string> = new Set([
   'nevent_list_tenants',
   'nevent_switch_tenant',
   'nevent_reset_tenant',
+  'nevent_export_coupons',
 ]);
 
 /**

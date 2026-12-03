@@ -38,18 +38,27 @@ Mejoras a tools existentes:
 
 ## Fase 2 — Acciones (escritura)
 
-| Tool propuesta | Endpoints | Notas |
-|---|---|---|
-| `nevent_campaign_action` (`action`: pause, cancel, reschedule, clone, stop) | `/campaigns/{id}/actions/*` | cancel/stop destructivas |
-| `nevent_manage_labels` (`action`: create, assign, unassign) | `/labels`, `/labels/assign/{entityId}` | |
-| `nevent_update_contact` | `PATCH /users/{id}/admin/personal-data`, `PUT …/custom-fields`, `PUT …/communication-preferences` | 🆕 2026-10-26; consentimientos = datos personales |
-| `nevent_create_coupons` / `nevent_list_coupons` | `{id}/coupons`, `/coupons/bulk`, `/coupons/export` | |
-| `nevent_invite_attendees` | `POST /{id}/attendants/invite` | envía comunicaciones reales |
-| `nevent_ticket_support` (`action`: resend, assign) | `/tickets/{id}/resend`, `/tickets/{id}/assign` | |
-| `nevent_event_lifecycle` (`action`: clone, draft, publish, hide, set_state) | `/events/{id}/clone`, `/draft`, `/publish`, `/hide`, `/state/{state}` | publish/hide visibles al público |
-| `nevent_update_event_assistant_content` | `PUT /events/{id}/assistant-content` | FAQ del chatbot |
-| `nevent_compare_segments` / gestión avanzada | `/segments/{id}/clone`, `/compare`, `/usage`, `/refresh` | |
-| `nevent_import_status` | `/users/load/*` (status, rejected-rows) | lectura |
+> **Estado: implementada** (PR `feat/mcp-coverage-phase2-actions`, 73 → 86 tools). Ver la columna «Resultado» y las adaptaciones debajo de la tabla.
+
+| Tool propuesta | Endpoints | Notas | Resultado |
+|---|---|---|---|
+| `nevent_campaign_action` (`action`: pause, cancel, reschedule, clone, stop) | `/campaigns/{id}/actions/*` | cancel/stop destructivas | ✅ DELETE; `confirmed` en cancel, stop y reschedule (reprogramar un pausado lo reanuda). `enable` no se expone |
+| `nevent_manage_labels` (`action`: create, assign, unassign) | `/labels`, `/labels/assign/{entityId}` | | ✅ WRITE; items `events, users, campaigns, segments, templates, merch, subscribers` |
+| `nevent_update_contact` | `PATCH /users/{id}/admin/personal-data`, `PUT …/admin/custom-fields`, `PUT …/admin/communication-preferences` | 🆕 2026-10-26; consentimientos = datos personales | ✅ WRITE; las rutas llevan `/admin/` (el doc no lo decía); `confirmed` en consentimientos y al vaciar un valor; **los 4 canales (email, push, SMS, WhatsApp) solo se pueden desactivar** (decisión 2026-12-03: el MCP nunca concede ni reactiva consentimiento) |
+| `nevent_create_coupons` / `nevent_list_coupons` | `{id}/coupons`, `/coupons/bulk`, `/coupons/paginated`, `/coupons/export` | list es READ, tool aparte | ✅ create WRITE, list READ; el export es una tool aparte, `nevent_export_coupons` (READ, excluida de bearer-passthrough y de clientes read-only por decisión 2026-12-03: genera un XLSX en S3 y entrega URL firmada) |
+| `nevent_invite_attendees` | `POST /{id}/attendants/invite` | envía comunicaciones reales | ✅ DELETE; `confirmed` literal, `notify_invitees` sin default, hasta 25 por llamada con resultado por persona |
+| `nevent_ticket_support` (`action`: resend, assign) | `/tickets/{id}/resend`, `/tickets/{id}/assign/change` | | ✅ DELETE; `/tickets/{id}/assign` es la ruta del fan (exige ser el dueño): el admin usa `/assign/change` |
+| `nevent_event_lifecycle` (`action`: clone, publish, hide, unhide, set_state) | `/events/{id}/clone`, `/publish`, `/hide`, `/state/{state}` | publish/hide visibles al público | ✅ DELETE; `confirmed` en todas. **`draft` descartada** (`POST /events/draft` crea un evento desde cero con un `NewEvent` completo, no es una transición). `set_state` solo ACTIVE/PAUSED y nunca sobre un DRAFT. El clon se crea ACTIVO, no borrador |
+| `nevent_update_event_assistant_content` | `PUT /events/{id}/assistant-content` | FAQ del chatbot | ✅ WRITE; `faqs` reemplaza la lista entera (`confirmed`); `nevent_get_event` details ahora devuelve `accessRules` y `faqs` |
+| `nevent_compare_segments` / gestión avanzada | `/segments/{id}/clone`, `/compare`, `/usage`, `/refresh` | separar READ de WRITE | ✅ `nevent_segment_analysis` (READ: overlap, usage) y `nevent_manage_segment` (WRITE: clone, refresh) |
+| `nevent_import_status` | `/users/load/history`, `/users/load/{jobId}/status` | lectura | ✅ READ; **`rejected-rows`, `diagnostic-report` y `skipped-records` descartados** (CSV con datos personales de los contactos rechazados): se devuelven conteos y motivos y se indica descargar desde el admin |
+
+Hallazgos del contraste con nev-api `origin/development` (4a0896ab5), a vigilar en el backend:
+- `POST /events/{id}/coupons`: el control de código duplicado compara el código con el **tenantId** (no con el eventId), así que nunca salta; el MCP lo comprueba antes. `POST …/coupons/bulk`: el controlador no valida el body (`@Valid` ausente) y un `usesLimit` nulo lanza NPE en cada cupón.
+- `POST /events/{id}/clone` crea el evento como ACTIVE con las entradas generadas, aunque el texto OpenAPI dice «draft».
+- `PUT /events/{id}/state/ACTIVE` sobre un DRAFT lo activa sin generar entradas (se salta `publish`).
+- `POST /segments/{id}/refresh` no tiene `@PreAuthorize` ni en el controlador ni en el servicio (solo exige estar autenticado; el tenant sí se valida por el JWT).
+- `POST /tickets/{id}/assign` (fan) y `/assign/change` (admin) son rutas distintas.
 
 ## Fase 3 — Canales: WhatsApp, push, SMS
 

@@ -79,7 +79,7 @@ export const ListCustomFieldsSchema = {
     .trim()
     .min(1)
     .max(100)
-    .regex(/^[^/?#\\]+$/, 'Must be a field name (property_name) without slashes')
+    .regex(/^(?!\.+$)[^/?#\\]+$/, 'Must be a field name (property_name) without slashes, not made only of dots')
     .optional()
     .describe('values only: the field\'s property_name, as listed by view=usage or definitions (the same name a segment criterion user_custom_field takes in filters.property_name).'),
 
