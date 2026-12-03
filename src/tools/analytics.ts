@@ -29,7 +29,7 @@
  */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { DataClient } from '../clients/data-client.js';
+import { reportingValuation, type DataClient } from '../clients/data-client.js';
 import { ok, err, toErrorEnvelope, checkMode } from './helpers.js';
 import {
   AnalyticsQuerySchema,
@@ -63,7 +63,7 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_analytics_query',
-    'Query event marketing analytics. Supports dimensions, metrics, time ranges, and filters across campaigns, purchases, fans (user_tenants), and more. Also known as: Analytics (Campañas > Analytics), informes, estadísticas. ' +
+    'Query event marketing analytics. Supports dimensions, metrics, time ranges, and filters across campaigns, purchases, fans (user_tenants), and more. Also known as: Analytics (Campañas > Analytics), informes, estadísticas. Optional timeZone (business time zone) and reporting_currency (metric reporting_amount of purchases) apply only when the organization adopted them: see nevent_get_regional_settings. ' +
     'MANDATORY RULES: ' +
     '(1) ALWAYS call nevent_analytics_table_schema BEFORE querying to discover exact field names. NEVER guess field names. ' +
     '(2) For BOOLEAN fields, use operator "eq" (or "neq") with the boolean value true or false; "is_true"/"is_false" are segmentation operators and analytics rejects them. ' +
@@ -93,6 +93,12 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
             comparePeriods: params.comparePeriods,
             ctes: params.ctes,
             sourceTable: params.sourceTable,
+            // Business time zone and reporting currency — only sent when given, so the request is unchanged otherwise.
+            ...(params.timeZone !== undefined ? { timeZone: params.timeZone } : {}),
+            ...(params.weekStart !== undefined ? { weekStart: params.weekStart } : {}),
+            ...(params.reporting_currency !== undefined
+              ? { valuation: reportingValuation(params.reporting_currency) }
+              : {}),
           },
           // dryRun is forwarded as a query param, not in the body
           params.dryRun
@@ -193,7 +199,7 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_campaign_report',
-    'Generate the monthly campaign report of the current brand for a calendar month (year + month). Executes 13 parallel queries in one call: marketing campaign metrics for that month and the previous one, ROI and attribution, revenue, variable costs, 24-month purchase history, transactional campaigns, segments and industry benchmarks. For a single campaign use nevent_get_campaign_insights. Also known as: informe mensual de campañas.',
+    'Generate the monthly campaign report of the current brand for a calendar month (year + month). Executes 13 parallel queries in one call: marketing campaign metrics for that month and the previous one, ROI and attribution, revenue, variable costs, 24-month purchase history, transactional campaigns, segments and industry benchmarks. Optional timeZone cuts the month in the organization\'s business time zone and reporting_currency values the money in its reporting currency (both only take effect when the organization adopted them; check nevent_get_regional_settings). For a single campaign use nevent_get_campaign_insights. Also known as: informe mensual de campañas.',
     CampaignReportSchema,
     { title: 'Generate campaign analytics report', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (params) => {
@@ -201,7 +207,10 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
       if (denied) return err(denied);
 
       try {
-        const result = await client.getCampaignReport(params.year, params.month);
+        const result = await client.getCampaignReport(params.year, params.month, {
+          ...(params.timeZone !== undefined ? { timeZone: params.timeZone } : {}),
+          ...(params.reporting_currency !== undefined ? { reportingCurrency: params.reporting_currency } : {}),
+        });
         return ok(result);
       } catch (caught) {
         return err(toErrorEnvelope(caught));
@@ -292,7 +301,7 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_dimension_values',
-    'Autocomplete values for a segmentation criterion. Useful for discovering valid values when building segment definitions.',
+    'Autocomplete values for a segmentation criterion. Useful for discovering valid values when building segment definitions. For the shop-purchase criterion («Compra en tienda») pass level (product, variant, collection or product_type) to list one level of its options. Also known as: valores de un criterio de segmentación.',
     DimensionValuesSchema,
     { title: 'Get dimension values', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (params) => {
@@ -300,7 +309,7 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
       if (denied) return err(denied);
 
       try {
-        const result = await client.getDimensionValues(params.criterion_id, params.search);
+        const result = await client.getDimensionValues(params.criterion_id, params.search, params.level);
         return ok(result);
       } catch (caught) {
         return err(toErrorEnvelope(caught));

@@ -197,6 +197,18 @@ export interface AnalyticsQueryRequest {
    * Requires at least one entry in `ctes`.
    */
   sourceTable?: string;
+  /**
+   * IANA time zone (e.g. "Europe/Madrid") used to cut `timeRange` and to group days, weeks, months and hours.
+   * Applied by nev-data-api only when the organization has adopted the business time zone; otherwise UTC.
+   */
+  timeZone?: string;
+  /** First day of the week for weekly grouping, with `timeZone`. */
+  weekStart?: 'MONDAY' | 'SUNDAY';
+  /**
+   * Reporting currency to value purchases in (`reporting_amount` metric). nev-data-api re-checks it against the
+   * organization's regional context and ignores it (EUR) when it does not match.
+   */
+  valuation?: { currency: string; scale: 2; contextVersion: number | null };
 }
 
 /** Metadata returned alongside query results. */

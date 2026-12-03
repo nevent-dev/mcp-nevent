@@ -92,6 +92,8 @@ export interface SegmentCriterion {
   timeframe?: CriterionTimeframe;
   filters?: Record<string, unknown>;
   modifiers?: CriterionModifiers;
+  /** ISO 4217 currency of the threshold of a spend criterion (e.g. "SAR"); omit or "EUR" for euros. */
+  threshold_currency?: string;
 }
 
 /**
