@@ -346,6 +346,7 @@ export class BaseClient {
     // nev-api returns errors in two formats:
     //   { message: "..." }                                                 — simple
     //   { error: { message: "...", details: "...", code: "...", type: "..." } } — structured
+    //   { errorCode: "...", message: "..." }                               — canonical ApiError envelope
     //
     // We propagate the API-supplied code and type so that callers get the
     // original machine-readable error code (e.g. "segment_not_found") rather
@@ -365,6 +366,7 @@ export class BaseClient {
     const apiCode: string | undefined =
       (nestedError?.code ? String(nestedError.code) : undefined) ??
       (b?.code ? String(b.code) : undefined) ??
+      (b?.errorCode ? String(b.errorCode) : undefined) ??
       (b?.error_code ? String(b.error_code) : undefined);
 
     // Propagate error type from the API when present (e.g. "validation_error")
