@@ -13,6 +13,8 @@
 import type { QueryParamValue, HttpResponse } from '../types/common.js';
 import type { NeventError } from '../types/common.js';
 import { logger } from '../logger.js';
+import { getToolCallLogFields } from '../call-context.js';
+import { FORBIDDEN_GUIDANCE, UNAUTHORIZED_GUIDANCE, appendPermissionGuidance } from './permission-guidance.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -217,7 +219,7 @@ export class BaseClient {
     }
 
     if (!response.ok) {
-      throw this.buildApiError(response.status, rawBody, path);
+      throw this.buildApiError(response.status, rawBody, path, method);
     }
 
     return {
@@ -319,8 +321,8 @@ export class BaseClient {
    * Map an HTTP error response to a typed `NeventApiError`.
    *
    * Provides developer-friendly guidance messages for common error codes:
-   * - 401: Missing or expired JWT token
-   * - 403: Insufficient permissions (e.g. ADMIN role required)
+   * - 401: Missing or expired JWT token (plus reconnect guidance for the user)
+   * - 403: Insufficient permissions (plus role guidance for the user)
    * - 404: Resource not found
    * - 429: Rate limit exceeded — includes retryAfter when available
    * - 5xx: Upstream server error
@@ -328,10 +330,16 @@ export class BaseClient {
   private buildApiError(
     status: number,
     body: unknown,
-    path: string
+    path: string,
+    method = 'GET'
   ): NeventApiError {
-    // Log the error for debugging — this is the only place where upstream API errors surface
-    logger.error({ status, path, body: JSON.stringify(body)?.slice(0, 500) }, 'Upstream API error');
+    // Log the error for debugging — this is the only place where upstream API errors surface.
+    // Context (tool, userId, tenantId) comes from the tool invocation in flight so a 4xx/5xx
+    // can be attributed to a user and a tool. Ids only: no emails, tokens or request bodies.
+    logger.error(
+      { ...getToolCallLogFields(), method, status, path, body: JSON.stringify(body)?.slice(0, 500) },
+      'Upstream API error'
+    );
 
     // Extract any message, code, and type the API provided in the body.
     //
@@ -368,19 +376,21 @@ export class BaseClient {
       case 401:
         return new NeventApiError({
           type: 'authentication_error',
-          message:
+          message: appendPermissionGuidance(
             apiMessage ??
-            'Authentication failed. Your JWT token is missing, expired, or invalid. ' +
-            'Set the NEVENT_JWT_TOKEN environment variable with a valid token.',
+              'Authentication failed: the access token is missing, expired or invalid.',
+            UNAUTHORIZED_GUIDANCE
+          ),
           code: apiCode ?? 'invalid_token',
         });
 
       case 403:
         return new NeventApiError({
           type: 'authentication_error',
-          message:
-            apiMessage ??
-            `Access denied to ${path}. This endpoint may require elevated permissions (e.g. ADMIN role).`,
+          message: appendPermissionGuidance(
+            apiMessage ?? `Access denied to ${path}. This endpoint may require elevated permissions (e.g. ADMIN role).`,
+            FORBIDDEN_GUIDANCE
+          ),
           code: apiCode ?? 'forbidden',
         });
 
