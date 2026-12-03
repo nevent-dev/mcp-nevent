@@ -19,8 +19,8 @@ import { guidanceForCode, appendPermissionGuidance } from '../clients/permission
 
 /** Env var with the max characters of a successful tool response (`0` disables the cap). */
 export const MAX_RESPONSE_CHARS_ENV = 'MCP_MAX_RESPONSE_CHARS';
-/** Default cap: roughly 6-8k tokens, enough for any normal list/detail answer. */
-export const DEFAULT_MAX_RESPONSE_CHARS = 25_000;
+/** Default cap: roughly 20k tokens (80k chars), enough for any normal list/detail answer. */
+export const DEFAULT_MAX_RESPONSE_CHARS = 80_000;
 /** Cap for tools whose whole purpose is returning one large document (a template). */
 export const DOCUMENT_MAX_RESPONSE_CHARS = 200_000;
 
@@ -60,7 +60,7 @@ export interface OkOptions {
  * Every MCP tool response must be serialised to JSON text.
  * Use this for successful responses.
  *
- * Responses longer than the cap (`MCP_MAX_RESPONSE_CHARS`, default 25,000
+ * Responses longer than the cap (`MCP_MAX_RESPONSE_CHARS`, default 80,000
  * characters) are cut and end with a `[TRUNCATED ...]` note that says how much
  * was omitted and how to get the rest, so a broad query cannot flood the
  * model's context and the model knows the data is incomplete.

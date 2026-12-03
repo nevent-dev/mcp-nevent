@@ -22,7 +22,7 @@ const docs = vi.hoisted(() => {
       name: 'Big campaign',
       status: 'EXECUTED',
       emailSubject: 'Hi',
-      emailBody: '<p>' + 'z'.repeat(30_000) + '</p>',
+      emailBody: '<p>' + 'z'.repeat(100_000) + '</p>',
       tracked_links: [{ url: 'https://a' }, { url: 'https://b' }],
     } as Record<string, unknown>,
   };
@@ -70,19 +70,19 @@ describe('ok() size cap', () => {
     expect(textOf(r)).toBe('{"a":1,"list":[1,2,3]}');
   });
 
-  it('defaults to 25,000 characters', () => {
-    expect(getMaxResponseChars()).toBe(25_000);
-    expect(DEFAULT_MAX_RESPONSE_CHARS).toBe(25_000);
-    const text = textOf(ok({ blob: 'a'.repeat(30_000) }));
+  it('defaults to 80,000 characters', () => {
+    expect(getMaxResponseChars()).toBe(80_000);
+    expect(DEFAULT_MAX_RESPONSE_CHARS).toBe(80_000);
+    const text = textOf(ok({ blob: 'a'.repeat(100_000) }));
     expect(text.startsWith('{"blob":"aaaa')).toBe(true);
-    expect(text).toContain('[TRUNCATED: showing the first 25000 of 30011 characters (limit 25000).');
+    expect(text).toContain('[TRUNCATED: showing the first 80000 of 100011 characters (limit 80000).');
     expect(text).toContain('narrower filters');
-    expect(text.length).toBeLessThan(25_500);
+    expect(text.length).toBeLessThan(80_500);
   });
 
   it('does not truncate at exactly the cap', () => {
-    const payload = { s: 'a'.repeat(25_000 - '{"s":""}'.length) };
-    expect(JSON.stringify(payload).length).toBe(25_000);
+    const payload = { s: 'a'.repeat(80_000 - '{"s":""}'.length) };
+    expect(JSON.stringify(payload).length).toBe(80_000);
     expect(textOf(ok(payload))).not.toContain('TRUNCATED');
   });
 
@@ -92,13 +92,13 @@ describe('ok() size cap', () => {
     vi.stubEnv('MCP_MAX_RESPONSE_CHARS', '0');
     expect(textOf(ok({ s: 'a'.repeat(100_000) }))).not.toContain('TRUNCATED');
     vi.stubEnv('MCP_MAX_RESPONSE_CHARS', 'lots');
-    expect(getMaxResponseChars()).toBe(25_000);
+    expect(getMaxResponseChars()).toBe(80_000);
     vi.stubEnv('MCP_MAX_RESPONSE_CHARS', '-5');
-    expect(getMaxResponseChars()).toBe(25_000);
+    expect(getMaxResponseChars()).toBe(80_000);
   });
 
   it('a tool-specific hint replaces the generic advice', () => {
-    const text = textOf(ok({ s: 'a'.repeat(30_000) }, { hint: 'Call X with id.' }));
+    const text = textOf(ok({ s: 'a'.repeat(100_000) }, { hint: 'Call X with id.' }));
     expect(text).toContain('Call X with id.]');
     expect(text).not.toContain('narrower filters');
   });

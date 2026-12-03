@@ -95,7 +95,7 @@
  * | MCP_ALLOWED_ORIGINS    | No (http, oauth mode)                   | claude.ai, chatgpt.com, own origin | Comma-separated browser origins allowed (403 otherwise; requests without Origin are never rejected); `*` disables. In bearer-passthrough: CORS allowlist, off when unset |
  * | MCP_SESSION_IDLE_TTL_MINUTES | No (http, oauth mode)             | 30                         | Idle time after which a session is closed; unknown/expired session id -> HTTP 404 |
  * | MCP_OAUTH_WRITES_PER_HOUR | No (http, oauth mode)                | 60                         | Max write calls per user+tenant per hour (0 disables); READ is never limited |
- * | MCP_MAX_RESPONSE_CHARS | No                                      | 25000                      | Max characters of a tool response before it is truncated with a note (0 disables) |
+ * | MCP_MAX_RESPONSE_CHARS | No                                      | 80000                      | Max characters of a tool response before it is truncated with a note (0 disables) |
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
