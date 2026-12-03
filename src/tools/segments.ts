@@ -18,6 +18,9 @@
  *
  * ## Operation Mode Guards
  *
+ * The guard is a server-wide self-hosting setting, unrelated to the user's account.
+ * Management actions also need the Admin or Owner role in Nevent (enforced by nev-api).
+ *
  * - `nevent_list_segments`  → READ — always permitted.
  * - `nevent_create_segment` → WRITE — blocked in READ_ONLY mode.
  * - `nevent_update_segment` → WRITE — blocked in READ_ONLY mode.

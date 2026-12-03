@@ -24,9 +24,12 @@
  *
  * ## Operation Mode
  *
- * - `nevent_upload_image`  → WRITE  — requires STANDARD or FULL mode.
+ * - `nevent_upload_image`  → WRITE  — blocked in READ_ONLY mode (server-wide self-hosting setting).
  * - `nevent_list_images`   → READ   — permitted in all modes.
- * - `nevent_delete_image`  → DELETE — requires FULL mode (irreversible).
+ * - `nevent_delete_image`  → DELETE — blocked unless the server runs in FULL mode (irreversible).
+ *
+ * The mode guard is a server-wide deployment setting, unrelated to the user's
+ * account. Separately, the Nevent role (Admin/Owner) is enforced by nev-api.
  *
  * ## Roles required (from nev-api)
  *

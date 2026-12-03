@@ -244,6 +244,9 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
   // invocation and the call context that tags `Upstream API error` logs with
   // tool/userId/tenantId. Applied FIRST so it is the outermost wrapper.
   // ---------------------------------------------------------------------------
+  // `dataClient` is created per MCP session in every transport (stdio: single
+  // process-wide user; http OAuth and bearer-passthrough: one per session), so
+  // the `activeTenantId` fallback never leaks another session's tenant.
   applyCallObservability(server, {
     userId,
     getTenantId: () => principalLog?.effectiveTenantId ?? dataClient.activeTenantId ?? null,

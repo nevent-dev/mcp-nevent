@@ -87,7 +87,7 @@ describe('permission error guidance', () => {
     expect(e.neventError.code).toBe('invalid_token');
     expect(e.neventError.message).toMatch(/expired/);
     expect(e.neventError.message).toMatch(/reconnect the Nevent connector/);
-    expect(e.neventError.message).not.toMatch(/NEVENT_JWT_TOKEN/);
+    expect(e.neventError.message).toMatch(/Operator hint, self-hosted\/stdio: check that NEVENT_JWT_TOKEN/);
   });
 
   it('keeps the upstream machine code while adding guidance', async () => {
@@ -204,6 +204,44 @@ describe('per-invocation observability', () => {
       path: '/admin/short-url',
     });
     expect(logs.info[0][0]).toMatchObject({ outcome: 'error', errorCode: 'forbidden' });
+  });
+
+  it('keeps each concurrent call isolated to its own user and tenant', async () => {
+    const tools: Record<string, Handler> = {};
+    const makeServer = (userId: string, tenantId: string) => {
+      const server = {
+        tool(name: string, ...rest: unknown[]) {
+          tools[name] = rest[rest.length - 1] as Handler;
+        },
+      };
+      applyCallObservability(server as unknown as McpServer, {
+        userId,
+        getTenantId: () => tenantId,
+        getHomeTenantId: () => tenantId,
+      });
+      return server;
+    };
+    const slow = async () => {
+      // Yield so both calls interleave inside their own async contexts.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { content: [{ type: 'text', text: JSON.stringify(getToolCallLogFields()) }] };
+    };
+    makeServer('user-A', 'tenant-A').tool('tool_a', 'd', {}, slow);
+    makeServer('user-B', 'tenant-B').tool('tool_b', 'd', {}, slow);
+
+    const [a, b] = (await Promise.all([tools['tool_a']({}), tools['tool_b']({})])) as Array<{
+      content: Array<{ text: string }>;
+    }>;
+
+    expect(JSON.parse(a.content[0].text)).toMatchObject({ tool: 'tool_a', userId: 'user-A', tenantId: 'tenant-A' });
+    expect(JSON.parse(b.content[0].text)).toMatchObject({ tool: 'tool_b', userId: 'user-B', tenantId: 'tenant-B' });
+    const logged = logs.info.map(([f]) => f);
+    expect(logged).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ tool: 'tool_a', userId: 'user-A', tenantId: 'tenant-A' }),
+        expect.objectContaining({ tool: 'tool_b', userId: 'user-B', tenantId: 'tenant-B' }),
+      ])
+    );
   });
 
   it('context is empty outside a tool call', () => {

@@ -27,7 +27,9 @@
  * - Rate limit key uses a SHA-256 hash of the JWT token's tail (16 chars) to
  *   avoid storing raw credential substrings in memory.
  * - Structured audit log on every successful creation.
- * - Requires STANDARD or FULL operation mode (WRITE operation type).
+ * - WRITE operation: blocked only when the server runs in READ_ONLY mode
+ *   (server-wide self-hosting setting). The caller also needs the Admin or
+ *   Owner role in Nevent, enforced by nev-api.
  *
  * ### nevent_schedule_campaign
  * - Requires `confirmed: true` (schema-level literal, rejected by Zod before
@@ -35,7 +37,9 @@
  * - Validates that `scheduled_time` is strictly in the future.
  * - Verifies the campaign is in DRAFT status before scheduling.
  * - Structured audit log on every successful schedule.
- * - Requires FULL operation mode (DELETE-equivalent — irreversible once sent).
+ * - DELETE-equivalent (irreversible once sent): blocked unless the server runs
+ *   in FULL mode (server-wide setting). The caller also needs the Admin or
+ *   Owner role in Nevent, enforced by nev-api.
  *
  * ## nev-api integration
  *

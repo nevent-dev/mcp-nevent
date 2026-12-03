@@ -20,7 +20,7 @@ const GUIDANCE_MARKER = '[Nevent permissions]';
 /** Guidance for HTTP 403: the account is authenticated but lacks the role. */
 export const FORBIDDEN_GUIDANCE =
   `${GUIDANCE_MARKER} The Nevent user logged in to this connector does not have the role required for this action in this organization ` +
-  '(creating or changing data requires the Admin or Owner role). Tell the user this plainly. Do not retry the call and do not suggest ' +
+  '(management actions such as creating or changing data usually require the Admin or Owner role). Tell the user this plainly. Do not retry the call and do not suggest ' +
   'activating any mode or setting. They can ask the Owner of their organization to change their role in the Nevent admin panel, ' +
   'or check that they connected with the right Nevent account (email) and organization.';
 
@@ -28,7 +28,7 @@ export const FORBIDDEN_GUIDANCE =
 export const UNAUTHORIZED_GUIDANCE =
   `${GUIDANCE_MARKER} The Nevent session of this connector has expired or is no longer valid. ` +
   'Ask the user to reconnect the Nevent connector (disconnect and connect it again from the connector settings, signing in to Nevent) ' +
-  'and then try again.';
+  'and then try again. (Operator hint, self-hosted/stdio: check that NEVENT_JWT_TOKEN is set and not expired.)';
 
 /** Error codes emitted for a missing/expired session, across clients and tools. */
 const UNAUTHORIZED_CODES = new Set(['invalid_token', 'unauthorized', 'token_expired']);

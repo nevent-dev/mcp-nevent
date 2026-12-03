@@ -40,6 +40,9 @@
  *
  * ## Operation Mode
  *
+ * (Mode guard = server-wide self-hosting setting, unrelated to the user's account;
+ * management actions also need the Admin or Owner role in Nevent, enforced by nev-api.)
+ *
  * - `nevent_list_templates`     → READ  — permitted in all modes.
  * - `nevent_get_template`       → READ  — permitted in all modes.
  * - `nevent_create_template`    → WRITE — blocked in READ_ONLY mode.
