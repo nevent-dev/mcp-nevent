@@ -3,7 +3,7 @@
  *
  * Returns structured markdown guidance when the LLM is unsure which tool
  * to call or how to handle an error. Always registered regardless of
- * operation mode or configuration — it has no external dependencies.
+ * server configuration — it has no external dependencies.
  *
  * @module tools/help
  */
@@ -34,6 +34,25 @@ Available topics:
 - **events** — Event list and event sales provenance guide
 
 Call nevent_help with topic="<name>" for detailed guidance on any category.
+
+## Glossary — names in the Nevent admin panel → tools
+Users speak in the names of the admin panel (Spanish or English). Map them like this:
+| Admin panel name (ES / EN) | Also said as | Tools / topic |
+|---|---|---|
+| Magic links / Enlaces mágicos (Herramientas > Magic links) | enlace corto, short link, short URL, tracking link, enlace con seguimiento | nevent_create_short_url, nevent_list_short_urls — topic short_urls |
+| Magic links personalizados / por usuario | enlaces únicos por fan, per-user links | nevent_create_bulk_user_short_urls, nevent_list_short_url_user_links |
+| Mis campañas / My campaigns | campañas, envíos, comunicaciones, newsletters, mailings | nevent_list_campaigns, nevent_create_campaign — topic campaigns |
+| Plantillas / Templates | diseños de email, plantillas de email | nevent_list_templates, nevent_create_template — topic templates |
+| Segmentos / Segments (Audiencia) | audiencias, listas de contactos | nevent_list_segments, nevent_create_segment — topic segments |
+| Fans (Audiencia) | contactos, clientes, asistentes | nevent_segment_execute, nevent_analytics_query |
+| Analytics (Campañas > Analytics) | informes, estadísticas, métricas | nevent_analytics_query, nevent_campaign_report — topic analytics |
+| Paid Ads | anuncios, publicidad de pago, Meta/Google/TikTok Ads | topic paid_media |
+| Experiencias / Eventos / Ventas (Contenido) | eventos, entradas vendidas, origen de ventas | nevent_list_events, nevent_event_sales_provenance — topic events |
+| Biblioteca de medias / Media library | imágenes, archivos | nevent_upload_image, nevent_list_images — topic media |
+| Entregabilidad (pestaña de una campaña) | rebotes, bajas, spam | nevent_get_campaign_deliverability, nevent_get_campaign_unsubscribes |
+
+## Permissions in plain words
+Tools that create or change data (create/update/schedule/upload) work for users with the Admin or Owner role in their organization. If a call is refused with \`forbidden\`, tell the user they lack that role (the Owner of their organization can change it in the admin panel) or that they may be signed in with another account. There is no mode or setting for the user to activate.
 `.trim();
 
 const HELP_WORKFLOWS = `
@@ -81,11 +100,11 @@ const HELP_ERRORS = `
 | Code | When it appears | LLM action | Tell user |
 |------|----------------|-----------|-----------|
 | feature_gate_not_enrolled | Paid media endpoints when tenant not in pilot | Do not retry | "This paid media feature is not enabled for your account. Contact your Nevent admin." |
-| forbidden | Insufficient role/capability for the endpoint | Do not retry; explain role needed | "This action requires [ADMIN/SUPERADMIN/OWNER] role." |
+| forbidden | The logged-in user lacks the role for the endpoint (HTTP 403) | Do not retry; explain role needed | "Your Nevent user does not have the Admin/Owner role for this action. Ask the Owner of your organization to change your role in the admin panel, or check that you connected with the right account." |
 | not_found | Resource doesn't exist OR paid media feature gate | Check ID; for paid media, treat like feature_gate | "The requested resource was not found." |
 | rate_limit_exceeded | Too many requests; retryAfter may be in message | Wait retryAfter seconds, then retry once | "Rate limit reached. Retrying in X seconds." |
-| operation_not_permitted | Tool blocked by READ_ONLY operation mode | Explain mode constraint | "This operation is blocked in the current mode (READ_ONLY)." |
-| invalid_token | JWT expired or missing | Cannot auto-fix in stdio mode; refresh in HTTP | "Authentication failed. Your session may have expired." |
+| operation_not_permitted | The administrator of this MCP server disabled that kind of operation (server-wide, not the user's role) | Do not retry; do NOT ask the user to change anything on their account | "This server has write operations disabled by its administrator." |
+| invalid_token | Session expired or invalid (HTTP 401) | Do not retry | "Your Nevent session expired. Reconnect the Nevent connector and try again." |
 | network_error | Cannot reach data.nevent.es or api.nevent.es | Retry once after 2s | "Connection issue. Please try again." |
 | unexpected_error | Unhandled exception | Log and retry once | "Unexpected error occurred. Please try again." |
 | server_error | 5xx from nev-api or nev-data-api | Retry once with backoff | "Server error. Please try again in a moment." |
@@ -185,9 +204,9 @@ Stanzas are AND-combined: a fan must match EVERY stanza.
 - Do NOT combine attendance criteria with spending criteria in the same stanza — use separate stanzas.
 - Always preview before creating: nevent_segment_preview(definition) → check estimatedCount.
 
-## Operation mode
-- list/get: always allowed
-- create/update: requires STANDARD or FULL operation mode
+## Permissions
+- list/get: read-only
+- create/update: change data, require the Admin or Owner role in the organization
 `.trim();
 
 const HELP_CAMPAIGNS = `
@@ -204,7 +223,7 @@ const HELP_CAMPAIGNS = `
 - nevent_get_campaign_deliverability(campaign_id, view?, bounce_type?) — bounces/complaints of one email campaign (summary | bounce_reasons | segment_breakdown)
 - nevent_get_campaign_unsubscribes(campaign_id, view?) — unsubscribes/complaints of one email campaign (summary | reasons | segment_breakdown)
 
-## Write tools (require STANDARD/FULL mode)
+## Write tools (change data; Admin or Owner role required)
 - nevent_create_campaign(...) — creates in DRAFT state ONLY (cannot create as SENT). sender_identity_id (optional): the sender of an email campaign, one of nevent_get_sending_profile → senders with selectable=true; omitted = the default sender
 - nevent_schedule_campaign(campaign_id, scheduled_time, confirmed=true) — schedule a DRAFT
 
@@ -258,9 +277,9 @@ const HELP_TEMPLATES = `
 
 ## Content nature values: PROMOTIONAL | TRANSACTIONAL | NEWSLETTER
 
-## Operation mode
-- list/get/preview: always allowed (READ)
-- create/update/clone/rename/send_test: requires STANDARD or FULL operation mode (WRITE)
+## Permissions
+- list/get/preview: read-only
+- create/update/clone/rename/send_test: change data or send email; Admin or Owner role required
 `.trim();
 
 const HELP_DELIVERABILITY = `
@@ -286,7 +305,7 @@ const HELP_DELIVERABILITY = `
 const HELP_EVENTS = `
 # Events Tools Guide
 
-## Tools (read-only, available in every operation mode)
+## Tools (read-only)
 - nevent_list_events(search?, future?, nature?, active_only?, sort?, order?, page?, page_size?) — events of the active tenant, paginated (default 25, max 100). future=false for past events
 - nevent_event_sales_provenance(event_id, from, to, view?, tz?, currency?, population?, dimension?, level?, parent?, top?, search?) — where the ticket sales of one event come from
 
@@ -330,7 +349,9 @@ in the insights pilot. Tell the user to contact their Nevent admin.
 `.trim();
 
 const HELP_SHORT_URLS = `
-# Short URL Tools Guide
+# Short URL Tools Guide (Magic Links)
+
+In the admin panel (Herramientas > Magic links / Enlaces mágicos) these are called Magic Links. Users also say enlace corto, short link, tracking link or enlace con seguimiento. Per-user variants are "magic links personalizados / por usuario".
 
 ## Tools (10 total)
 
@@ -345,7 +366,7 @@ const HELP_SHORT_URLS = `
 - nevent_get_short_url_clicks(id, limit?) — individual click records (timestamp, device, country, UTMs, isPaidTraffic)
 - nevent_list_short_url_user_links(parentShortCode) — all per-user links under a parent
 
-### Tier 3 — Write (STANDARD or FULL mode required)
+### Tier 3 — Write (creates/changes data; Admin or Owner role required)
 - nevent_create_short_url(longUrl, title?, tags?, expiresAt?, customShortCode?, metadata?) — create a new short URL
 - nevent_update_short_url(id, title?, isActive?, tags?, longUrl?, expiresAt?, metadata?) — update configuration
 - nevent_create_bulk_user_short_urls(parentShortCode, userIds[]) — bulk per-user link generation for a campaign
@@ -376,9 +397,9 @@ const HELP_MEDIA = `
 
 ## Tools (3 total)
 
-- nevent_upload_image(source, imageName?, mimeType?) — upload an image and get a CDN URL (WRITE, STANDARD or FULL mode)
-- nevent_list_images() — list all images stored for the current tenant with name, MIME type, and size (READ, all modes)
-- nevent_delete_image(urls[]) — permanently delete one or more images (DELETE, FULL mode only)
+- nevent_upload_image(source, imageName?, mimeType?) — upload an image and get a CDN URL (WRITE)
+- nevent_list_images() — list all images stored for the current tenant with name, MIME type, and size (READ)
+- nevent_delete_image(urls[]) — permanently delete one or more images (DELETE, irreversible)
 
 ## Upload input forms
 
@@ -413,10 +434,10 @@ Maximum decoded size: 5 MB.
 - mimeType — MIME type of the file
 - size — file size in bytes
 
-## Operation mode
-- nevent_upload_image: STANDARD or FULL mode required
-- nevent_list_images: all modes (READ)
-- nevent_delete_image: FULL mode only (irreversible — templates referencing deleted URLs will show broken images)
+## Permissions
+- nevent_upload_image: creates data (Admin or Owner role)
+- nevent_list_images: read-only
+- nevent_delete_image: irreversible — templates referencing deleted URLs will show broken images (Admin or Owner role)
 
 ## Roles required: ADMIN | SUPERADMIN | OWNER (for upload and delete)
 `.trim();
@@ -490,7 +511,7 @@ export function registerHelpTool(server: McpServer): void {
     'nevent_help',
     'Get guidance when you are unsure which tool to call or how to handle an error. ' +
     'Returns structured markdown for the requested topic. ' +
-    'Call with topic="workflows" for common patterns, topic="errors" for error code meanings, ' +
+    'Omit topic to get the index plus a glossary of Nevent admin-panel names (Magic links, Plantillas, Segmentos, Campañas...) mapped to tools. Call with topic="workflows" for common patterns, topic="errors" for error code meanings, ' +
     'topic="tenants" for multi-tenant guidance, or topic=<category> like "paid_media" / "analytics" / "segments". ' +
     'Omit topic to get an index of all available topics.',
     HelpSchema,

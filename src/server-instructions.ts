@@ -28,6 +28,12 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 - **Regional settings (1 tool):** nevent_get_regional_settings — currency, time zone, country and language of the organization in session; format amounts and dates with them when in_use is true
 - **Help (1 tool):** nevent_help
 
+## Admin-panel names → tools (users speak these, ES or EN)
+- **Magic links / Enlaces mágicos** (also: enlace corto, short link, tracking link) → nevent_create_short_url, nevent_list_short_urls; per-user ("personalizados") → nevent_create_bulk_user_short_urls
+- **Campañas / Mis campañas** (envíos, newsletters) → campaigns tools · **Plantillas** → templates tools · **Segmentos** (audiencias) → segments tools
+- **Analytics**, **Paid Ads**, **Experiencias/Eventos/Ventas**, **Biblioteca de medias** → analytics, paid media, events, media tools
+- Tools that create or change data need the Admin or Owner role in the organization. Just call them; never tell the user to "activate a mode".
+
 ## Common workflows
 1. **"How are my paid ads doing?"** → nevent_paid_ads_status → nevent_paid_ads_health → nevent_list_paid_campaigns → nevent_get_paid_campaign_insights → nevent_paid_attribution
 2. **"Build a segment"** → nevent_segmentation_criteria → nevent_dimension_values (for values) → nevent_segment_preview → nevent_create_segment
@@ -57,9 +63,10 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 
 ## Error codes → LLM actions
 - \`feature_gate_not_enrolled\` (paid media): tenant not in pilot — tell user to contact admin.
-- \`forbidden\`: insufficient role — explain what role is needed.
+- \`forbidden\` / 403: the logged-in user lacks the Admin/Owner role in this organization, or signed in with another account — say so; the Owner can change the role in the admin panel. There is no mode to activate.
+- \`invalid_token\` / 401: session expired — ask the user to reconnect the connector.
 - \`rate_limit_exceeded\`: back off, retry later. retryAfter seconds may be in the message.
-- \`operation_not_permitted\`: tool blocked by operation mode (e.g. READ_ONLY blocks writes).
+- \`operation_not_permitted\`: the server administrator disabled that kind of operation server-wide; it is NOT about the user's role. Do not ask the user to change anything on their account.
 - \`not_found\`: resource missing OR feature gate for paid media endpoints.
 
 ## Token economy

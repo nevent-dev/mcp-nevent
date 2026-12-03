@@ -63,7 +63,7 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_analytics_query',
-    'Query event marketing analytics. Supports dimensions, metrics, time ranges, and filters across campaigns, purchases, fans (user_tenants), and more. ' +
+    'Query event marketing analytics. Supports dimensions, metrics, time ranges, and filters across campaigns, purchases, fans (user_tenants), and more. Also known as: Analytics (Campañas > Analytics), informes, estadísticas. ' +
     'MANDATORY RULES: ' +
     '(1) ALWAYS call nevent_analytics_table_schema BEFORE querying to discover exact field names. NEVER guess field names. ' +
     '(2) For BOOLEAN fields, use operator "eq" (or "neq") with the boolean value true or false; "is_true"/"is_false" are segmentation operators and analytics rejects them. ' +
@@ -193,7 +193,7 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_campaign_report',
-    'Generate the monthly campaign report of the current brand for a calendar month (year + month). Executes 13 parallel queries in one call: marketing campaign metrics for that month and the previous one, ROI and attribution, revenue, variable costs, 24-month purchase history, transactional campaigns, segments and industry benchmarks. For a single campaign use nevent_get_campaign_insights.',
+    'Generate the monthly campaign report of the current brand for a calendar month (year + month). Executes 13 parallel queries in one call: marketing campaign metrics for that month and the previous one, ROI and attribution, revenue, variable costs, 24-month purchase history, transactional campaigns, segments and industry benchmarks. For a single campaign use nevent_get_campaign_insights. Also known as: informe mensual de campañas.',
     CampaignReportSchema,
     { title: 'Generate campaign analytics report', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (params) => {
@@ -235,7 +235,7 @@ export function registerAnalyticsTools(server: McpServer, client: DataClient): v
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_segment_preview',
-    'Preview estimated audience size for a segment definition without saving it. Returns fan count and sample contacts. ' +
+    'Preview estimated audience size for a segment definition without saving it. Returns fan count and sample contacts. Also known as: previsualizar audiencia / segmento. ' +
     'SEMANTICS: criteria in the same stanza are OR-combined — a fan matches the stanza if ANY criterion matches. ' +
     'Stanzas are AND-combined — a fan must match EVERY stanza. ' +
     'To require A AND B, put them in separate stanzas; to accept A OR B, put both in the same stanza. ' +

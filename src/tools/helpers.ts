@@ -11,6 +11,7 @@
 import { NeventApiError } from '../clients/base-client.js';
 import { isOperationAllowed, getOperationDeniedMessage } from '../config/operation-mode.js';
 import type { NeventErrorEnvelope } from '../types/common.js';
+import { guidanceForCode, appendPermissionGuidance } from '../clients/permission-guidance.js';
 
 // ---------------------------------------------------------------------------
 // MCP response builders
@@ -39,6 +40,21 @@ export function ok(result: unknown): { content: Array<{ type: 'text'; text: stri
 }
 
 /**
+ * Add the plain-language permission guidance (role missing / session expired)
+ * to `forbidden` and `invalid_token`-style envelopes. Covers tools that call
+ * nev-api with raw `fetch` and write their own 403 message, so every 401/403
+ * the model sees says the same actionable thing. Idempotent; other envelopes
+ * are returned unchanged.
+ */
+function withPermissionGuidance(envelope: NeventErrorEnvelope): NeventErrorEnvelope {
+  const guidance = guidanceForCode(envelope.error.code);
+  if (!guidance) return envelope;
+  return {
+    error: { ...envelope.error, message: appendPermissionGuidance(envelope.error.message, guidance) },
+  };
+}
+
+/**
  * Wrap a `NeventErrorEnvelope` as an MCP error content block.
  *
  * Setting `isError: true` signals to the MCP client that this is a failure,
@@ -56,7 +72,7 @@ export function err(
   envelope: NeventErrorEnvelope
 ): { content: Array<{ type: 'text'; text: string }>; isError: true } {
   return {
-    content: [{ type: 'text', text: JSON.stringify(envelope, null, 2) }],
+    content: [{ type: 'text', text: JSON.stringify(withPermissionGuidance(envelope), null, 2) }],
     isError: true,
   };
 }

@@ -142,7 +142,7 @@ export function registerPaidMediaTools(
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_paid_ads_status',
-    'Check if a paid ads provider account (meta, google, or tiktok) is connected to this tenant and when data was last synced. ' +
+    'Check if a paid ads provider account (meta, google, or tiktok) is connected to this tenant and when data was last synced. Also known as: Paid Ads, anuncios, publicidad de pago (Campañas > Paid Ads). ' +
     'Call this first before any ads queries to confirm the integration is active. ' +
     'Returns: connected (bool), accountId, accountName, lastSyncAt.',
     AdsStatusSchema,

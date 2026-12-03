@@ -250,26 +250,32 @@ export function getOperationDeniedMessage(toolName: string): string {
     );
   }
 
+  // These messages are read by an LLM that relays them to end users, so they state
+  // plainly that this is a server-wide setting and NOT about the user's account or role.
+  // The env var hint is for whoever operates the server (self-hosting).
   if (OPERATION_MODE === 'READ_ONLY' && operationType === 'WRITE') {
     return (
-      `Tool '${toolName}' is a write operation and is not permitted in READ_ONLY mode. ` +
-      `Set NEVENT_OPERATION_MODE=STANDARD to enable write operations.`
+      `Tool '${toolName}' changes data, and the administrator of this MCP server has disabled write operations on it (server-wide setting). ` +
+      `This is not related to the user's account or role, so do not ask the user to change anything on their account. ` +
+      `Read-only tools still work. (Server operator: set NEVENT_OPERATION_MODE=STANDARD to enable writes.)`
     );
   }
 
   if (OPERATION_MODE === 'READ_ONLY' && operationType === 'DELETE') {
     return (
-      `Tool '${toolName}' is a delete operation and is not permitted in READ_ONLY mode. ` +
-      `Set NEVENT_OPERATION_MODE=FULL to enable delete operations.`
+      `Tool '${toolName}' deletes or sends data, and the administrator of this MCP server has disabled write operations on it (server-wide setting). ` +
+      `This is not related to the user's account or role, so do not ask the user to change anything on their account. ` +
+      `(Server operator: set NEVENT_OPERATION_MODE=FULL to enable it.)`
     );
   }
 
   if (OPERATION_MODE === 'STANDARD' && operationType === 'DELETE') {
     return (
-      `Tool '${toolName}' is a destructive delete operation. ` +
-      `Set NEVENT_OPERATION_MODE=FULL to enable delete operations (use with caution).`
+      `Tool '${toolName}' is irreversible (delete or send), and the administrator of this MCP server has not enabled irreversible operations on it (server-wide setting). ` +
+      `This is not related to the user's account or role. ` +
+      `(Server operator: set NEVENT_OPERATION_MODE=FULL to enable it, with caution.)`
     );
   }
 
-  return `Tool '${toolName}' is not permitted in ${OPERATION_MODE} mode.`;
+  return `Tool '${toolName}' is disabled by the administrator of this MCP server (server-wide setting, not related to the user's account or role).`;
 }
