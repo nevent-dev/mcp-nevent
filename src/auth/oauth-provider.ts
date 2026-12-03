@@ -40,7 +40,7 @@ import type { Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { logger } from '../logger.js';
-import { InvalidGrantError, ServerError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import { InvalidGrantError, InvalidTokenError, ServerError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type { OAuthServerProvider, AuthorizationParams } from '@modelcontextprotocol/sdk/server/auth/provider.js';
 import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import type { OAuthClientInformationFull, OAuthTokenRevocationRequest, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
@@ -776,23 +776,36 @@ export class NeventOAuthProvider implements OAuthServerProvider {
    *
    * @param token - The raw access token string from the `Authorization` header.
    * @returns `AuthInfo` with `clientId`, `scopes`, and `expiresAt`.
-   * @throws If the token signature is invalid or the token has expired.
+   * @throws `InvalidTokenError` (SDK) if the token is expired, malformed, has a
+   *   bad signature or the wrong `type` claim. The SDK's `requireBearerAuth`
+   *   maps it to HTTP 401 + `WWW-Authenticate: Bearer error="invalid_token"`,
+   *   which makes clients refresh the token. Any other error is a genuine
+   *   server fault and is rethrown unchanged (HTTP 500).
    */
   async verifyAccessToken(token: string): Promise<AuthInfo> {
+    let claims;
     try {
-      const claims = this.tokenService.verifyAccessToken(token);
-      logger.debug({ sub: claims.sub, role: claims.role, tenantId: claims.tenantId }, 'Token verified');
-      return {
-        token,
-        clientId: claims.clientId,
-        scopes: claims.scopes,
-        expiresAt: claims.exp,
-        ...(claims.aud && { resource: new URL(claims.aud) }),
-      };
+      claims = this.tokenService.verifyAccessToken(token);
     } catch (verifyErr) {
-      logger.warn({ err: verifyErr }, 'Token verification failed');
+      // TokenExpiredError / NotBeforeError extend JsonWebTokenError.
+      if (verifyErr instanceof jwt.JsonWebTokenError) {
+        // Client-side condition (usually an expired token): log without the stack or token.
+        logger.warn({ reason: verifyErr.name, detail: verifyErr.message }, 'Access token rejected');
+        throw new InvalidTokenError(
+          verifyErr instanceof jwt.TokenExpiredError ? 'Token has expired' : 'Invalid access token'
+        );
+      }
+      logger.error({ err: verifyErr }, 'Token verification failed unexpectedly');
       throw verifyErr;
     }
+    logger.debug({ sub: claims.sub, role: claims.role, tenantId: claims.tenantId }, 'Token verified');
+    return {
+      token,
+      clientId: claims.clientId,
+      scopes: claims.scopes,
+      expiresAt: claims.exp,
+      ...(claims.aud && { resource: new URL(claims.aud) }),
+    };
   }
 
   // -------------------------------------------------------------------------
