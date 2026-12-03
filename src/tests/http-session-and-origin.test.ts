@@ -178,7 +178,9 @@ describe('sessions — 404 for unknown session, 400 for malformed', () => {
 describe('sessions — idle TTL', () => {
   it('a session that keeps being used survives past the TTL; an idle one expires with 404', async () => {
     const { baseUrl } = await start({ sessionIdleTtlMs: 500, sessionSweepIntervalMs: 50 });
-    const { sessionId } = await connect(baseUrl);
+    const { client, sessionId } = await connect(baseUrl);
+    // The SDK client holds a GET stream open (a stream pins the session); drop it so only idle time counts.
+    await client.close();
     const ping = () =>
       fetch(baseUrl, {
         method: 'POST',
@@ -203,7 +205,9 @@ describe('sessions — idle TTL', () => {
 
   it('expiry is enforced on access even before the sweep runs', async () => {
     const { baseUrl } = await start({ sessionIdleTtlMs: 200, sessionSweepIntervalMs: 60_000 });
-    const { sessionId } = await connect(baseUrl);
+    const { client, sessionId } = await connect(baseUrl);
+    // The SDK client holds a GET stream open (a stream pins the session); drop it so only idle time counts.
+    await client.close();
     await sleep(350);
     const res = await fetch(baseUrl, {
       method: 'POST',
@@ -213,10 +217,43 @@ describe('sessions — idle TTL', () => {
     expect(res.status).toBe(404);
   });
 
+  it('a session with an open SSE stream is not reaped while it is open; the idle clock restarts when it closes', async () => {
+    const { baseUrl } = await start({ sessionIdleTtlMs: 300, sessionSweepIntervalMs: 50 });
+    const { sessionId } = await connect(baseUrl);
+    const post = (id: number) =>
+      fetch(baseUrl, {
+        method: 'POST',
+        headers: { ...MCP_HEADERS, ...AUTH(), 'Mcp-Session-Id': sessionId },
+        body: rpc(id, 'ping'),
+      });
+
+    // Open our own GET stream (a second concurrent stream is allowed to be
+    // rejected by the SDK with 409 when the test client already holds one;
+    // either way a stream is open on the session while the test runs).
+    const abort = new AbortController();
+    const stream = await fetch(baseUrl, {
+      method: 'GET',
+      headers: { ...AUTH(), Accept: 'text/event-stream', 'Mcp-Session-Id': sessionId },
+      signal: abort.signal,
+    });
+    expect([200, 409]).toContain(stream.status);
+
+    await sleep(900); // 3x the TTL with a stream open: must survive the sweep
+    expect((await post(1)).status).toBe(200);
+
+    // Close every stream (ours and the test client's), then go idle past the TTL.
+    abort.abort();
+    await Promise.allSettled(clients.splice(0).map((c) => c.close()));
+    await sleep(900);
+    expect((await post(2)).status).toBe(404);
+  });
+
   it('honours MCP_SESSION_IDLE_TTL_MINUTES', async () => {
     vi.stubEnv('MCP_SESSION_IDLE_TTL_MINUTES', '0.005'); // 300 ms
     const { baseUrl } = await start({ sessionSweepIntervalMs: 60_000 });
-    const { sessionId } = await connect(baseUrl);
+    const { client, sessionId } = await connect(baseUrl);
+    // The SDK client holds a GET stream open (a stream pins the session); drop it so only idle time counts.
+    await client.close();
     await sleep(450);
     const res = await fetch(baseUrl, {
       method: 'POST',
@@ -361,6 +398,29 @@ describe('origin validation + CORS (wiring)', () => {
       const res = await fetch(new URL(path, baseUrl), { headers: { Origin: 'https://some-web-client.example' } });
       expect(res.status, path).toBe(200);
       expect(res.headers.get('access-control-allow-origin'), path).toBe('*');
+    }
+  });
+
+  it('/.well-known discovery documents served by the app are CORS-open for any origin (GET and preflight)', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const { baseUrl } = await start();
+    const paths = [
+      '/.well-known/mcp-manifest.json',
+      '/.well-known/mcp/server-card.json',
+      '/.well-known/api-catalog',
+      '/.well-known/ai-catalog.json',
+    ];
+    for (const path of paths) {
+      const res = await fetch(new URL(path, baseUrl), { headers: { Origin: 'https://evil.example' } });
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get('access-control-allow-origin'), path).toBe('*');
+
+      const preflight = await fetch(new URL(path, baseUrl), {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'GET' },
+      });
+      expect(preflight.status, `${path} preflight`).toBeLessThan(300);
+      expect(preflight.headers.get('access-control-allow-origin'), `${path} preflight`).toBe('*');
     }
   });
 

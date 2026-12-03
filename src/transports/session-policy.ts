@@ -41,3 +41,15 @@ export function parseSessionIdleTtlMs(raw: string | undefined): number {
 export function isIdleExpired(lastActivity: number, now: number, ttlMs: number): boolean {
   return now - lastActivity > ttlMs;
 }
+
+/**
+ * `true` when a session should be dropped: it has no open response (SSE stream,
+ * in-flight tool call) AND has been idle longer than `ttlMs`.
+ */
+export function isSessionExpired(
+  session: { lastActivity: number; openResponses: number },
+  now: number,
+  ttlMs: number
+): boolean {
+  return session.openResponses === 0 && isIdleExpired(session.lastActivity, now, ttlMs);
+}

@@ -126,7 +126,7 @@ import {
   ANON_SESSION_IDLE_TTL_MS,
   SESSION_IDLE_TTL_ENV,
   SESSION_SWEEP_INTERVAL_MS,
-  isIdleExpired,
+  isSessionExpired,
   parseSessionIdleTtlMs,
 } from './session-policy.js';
 import { OPERATION_MODE } from '../config/operation-mode.js';
@@ -282,6 +282,8 @@ type ActiveSession = {
   createdAt: Date;
   /** Epoch ms of the last request on this session; drives the idle TTL. */
   lastActivity: number;
+  /** Responses currently open on this session (SSE streams, long tool calls); never idle while > 0. */
+  openResponses: number;
   /**
    * OAuth client the session was created for. Later requests on the session
    * must come from the same client (NEV-1848): a restricted (read-only)
@@ -451,6 +453,25 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   app.use((req: Request, res: Response, next: NextFunction): void => {
     if (!req.headers['mcp-session-id']) {
       res.setHeader('Link', discoveryLinkHeader);
+    }
+    next();
+  });
+
+  // -------------------------------------------------------------------------
+  // Public discovery metadata CORS
+  //
+  // Every `/.well-known/*` document (OAuth metadata, mcp-manifest, server card,
+  // api-catalog, ai-catalog, ...) is public and must be readable from any
+  // browser origin. Registered before those routes so it covers the ones this
+  // file serves itself as well as the SDK's OAuth metadata handlers; it also
+  // answers their preflight.
+  // -------------------------------------------------------------------------
+
+  const publicMetadataCors = cors({ origin: '*' });
+  app.use('/.well-known', (req: Request, res: Response, next: NextFunction): void => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      publicMetadataCors(req, res, next);
+      return;
     }
     next();
   });
@@ -703,8 +724,8 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   //   - `Origin` present and not in the allowlist: 403, nothing is dispatched.
   //   - `Origin` present and allowed: CORS headers reflect that single origin
   //     (never `*`, unless `MCP_ALLOWED_ORIGINS=*` is set explicitly).
-  //   - `GET/HEAD/OPTIONS /.well-known/*` are public metadata: no origin check,
-  //     and the SDK's metadata handlers keep them CORS-open for discovery.
+  //   - `GET/HEAD/OPTIONS /.well-known/*` are public metadata: no origin check
+  //     and always `Access-Control-Allow-Origin: *` (CORS-open for discovery).
   //   - The server's own origin is always allowed: the OAuth login page posts
   //     its form back to it.
   //
@@ -734,8 +755,9 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   });
 
   app.use((req: Request, res: Response, next: NextFunction): void => {
-    // Public OAuth metadata (RFC 8414 / 9728): no origin check; the SDK handlers
-    // that serve these paths add their own CORS headers.
+    // Public discovery metadata (OAuth RFC 8414 / 9728, mcp-manifest, server
+    // card, api-catalog...): no origin check. Its CORS (`*`) is applied by the
+    // dedicated `/.well-known` middleware registered earlier.
     if (req.path.startsWith('/.well-known/') && ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       next();
       return;
@@ -853,17 +875,24 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     if (!sessionId) return undefined;
     const session = activeSessions.get(sessionId);
     if (!session) return undefined;
-    if (isIdleExpired(session.lastActivity, Date.now(), sessionIdleTtlMs)) {
+    if (isSessionExpired(session, Date.now(), sessionIdleTtlMs)) {
       dropSession(sessionId, 'idle-expired');
       return undefined;
     }
     return session;
   }
 
-  /** Marks the session active now and again when the response finishes (long tool calls). */
-  function touchSession(session: { lastActivity: number }, res: Response): void {
+  /**
+   * Marks the session active now and tracks the response as open until it
+   * closes. While any response is open (an SSE stream on `GET /`, a long tool
+   * call) the session is never considered idle; the idle clock restarts when
+   * the last one closes.
+   */
+  function touchSession(session: { lastActivity: number; openResponses: number }, res: Response): void {
     session.lastActivity = Date.now();
+    session.openResponses++;
     res.once('close', () => {
+      session.openResponses = Math.max(0, session.openResponses - 1);
       session.lastActivity = Date.now();
     });
   }
@@ -873,7 +902,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     if (!sessionId) return undefined;
     const session = anonSessions.get(sessionId);
     if (!session) return undefined;
-    if (isIdleExpired(session.lastActivity, Date.now(), ANON_SESSION_IDLE_TTL_MS)) {
+    if (isSessionExpired(session, Date.now(), ANON_SESSION_IDLE_TTL_MS)) {
       anonSessions.delete(sessionId);
       session.transport.close().catch(() => undefined);
       return undefined;
@@ -965,6 +994,8 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     createdAt: Date;
     /** Epoch ms of the last request on this session; drives the idle TTL. */
     lastActivity: number;
+    /** Responses currently open on this session; never idle while > 0. */
+    openResponses: number;
   };
   const anonSessions = new Map<string, AnonSession>();
 
@@ -1175,6 +1206,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
                 transport: anonTransport,
                 createdAt: new Date(),
                 lastActivity: Date.now(),
+                openResponses: 0,
               });
             },
           });
@@ -1332,6 +1364,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
               dataClient: sessionDataClient,
               createdAt: new Date(),
               lastActivity: Date.now(),
+              openResponses: 0,
               clientId: sessionClientId,
             });
           },
@@ -1520,7 +1553,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
 
     let swept = 0;
     for (const [sid, session] of [...activeSessions]) {
-      if (isIdleExpired(session.lastActivity, now, sessionIdleTtlMs)) {
+      if (isSessionExpired(session, now, sessionIdleTtlMs)) {
         dropSession(sid, 'idle-expired');
         swept++;
       }
@@ -1531,7 +1564,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
 
     let sweptAnon = 0;
     for (const [sid, session] of [...anonSessions]) {
-      if (isIdleExpired(session.lastActivity, now, ANON_SESSION_IDLE_TTL_MS)) {
+      if (isSessionExpired(session, now, ANON_SESSION_IDLE_TTL_MS)) {
         logger.info({ sessionId: sid, type: 'anonymous' }, 'Cleaning up idle anonymous session');
         anonSessions.delete(sid);
         session.transport.close().catch(() => {
