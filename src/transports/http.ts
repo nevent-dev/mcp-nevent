@@ -60,8 +60,11 @@
  * `McpServer` instance. Sessions are keyed by `Mcp-Session-Id` header. The
  * SDK's `sessionIdGenerator` assigns UUIDs on initialization.
  *
- * A background interval prunes orphaned sessions (those not cleaned up via
- * transport close events) every 30 minutes to prevent memory leaks.
+ * A session expires after it has been idle (no request) for
+ * `MCP_SESSION_IDLE_TTL_MINUTES` (default 30). Every request refreshes its
+ * last-activity time. A request with an unknown or expired `Mcp-Session-Id`
+ * gets HTTP 404 (client must re-initialize); a request with no session id that
+ * is not `initialize` gets 400. A background sweep bounds memory.
  *
  * ## Security headers
  *
@@ -75,16 +78,14 @@
  * `express-rate-limit` is applied on all `/` (MCP) and `/authorize` endpoints to
  * prevent brute-force attacks.
  *
- * ## CORS
+ * ## Origin validation and CORS
  *
- * The `MCP_ALLOWED_ORIGINS` environment variable controls CORS. Set it to a
- * comma-separated list of allowed origins for production deployments.
- * Defaults to `*` for local development.
- *
- * Production example:
- * ```
- * MCP_ALLOWED_ORIGINS=https://claude.ai,https://chatgpt.com
- * ```
+ * A request carrying an `Origin` header that is not allowlisted gets `403`;
+ * requests without `Origin` (server-to-server) are untouched. The allowlist is
+ * `MCP_ALLOWED_ORIGINS` (comma separated) or, when unset, the claude.ai and
+ * ChatGPT hosts plus the server's own origin (and localhost outside
+ * production). CORS reflects only an allowed origin; `/.well-known/*` metadata
+ * stays CORS-open. See `origin-policy.ts`.
  *
  * ## Signal handling
  *
@@ -116,6 +117,14 @@ import { SessionClients } from '../clients/session-clients.js';
 import { TokenService } from '../auth/token-service.js';
 import { NeventOAuthProvider, parseRefreshMaxLifetimeDays, parseRefreshRevalidateMode } from '../auth/oauth-provider.js';
 import { createOAuthStores } from '../auth/oauth-stores.js';
+import { ALLOWED_ORIGINS_ENV, buildOriginPolicy } from './origin-policy.js';
+import {
+  ANON_SESSION_IDLE_TTL_MS,
+  SESSION_IDLE_TTL_ENV,
+  SESSION_SWEEP_INTERVAL_MS,
+  isIdleExpired,
+  parseSessionIdleTtlMs,
+} from './session-policy.js';
 import { OPERATION_MODE } from '../config/operation-mode.js';
 import {
   getClientRestrictionPolicy,
@@ -159,15 +168,6 @@ export const DISCOVERY_METHODS = new Set([
   'prompts/list',
   'resources/list',
 ]);
-
-/**
- * Anonymous session TTL in milliseconds.
- *
- * Discovery sessions hold no credentials and carry no user data. They are
- * cleaned up aggressively (5 minutes) so they do not accumulate in memory
- * when scanners open many parallel probes.
- */
-const ANON_SESSION_MAX_AGE_MS = 5 * 60 * 1000; // 5 minutes
 
 // ---------------------------------------------------------------------------
 // Package metadata — read once at module load time, cached for the process
@@ -246,6 +246,13 @@ export interface HttpTransportConfig {
   neventApiUrl: string;
   /** Base URL of nev-data-api (data.nevent.es). */
   dataApiUrl: string;
+  /**
+   * Idle TTL of an authenticated session in ms. Defaults to
+   * `MCP_SESSION_IDLE_TTL_MINUTES` (30 minutes when unset).
+   */
+  sessionIdleTtlMs?: number;
+  /** How often idle sessions are swept, in ms. Default: 60 s. Mainly for tests. */
+  sessionSweepIntervalMs?: number;
 }
 
 /** Result of `createHttpApp()` — app plus a shutdown function. */
@@ -273,6 +280,8 @@ const activeSessions: Record<string, {
   transport: StreamableHTTPServerTransport;
   dataClient: DataClient;
   createdAt: Date;
+  /** Epoch ms of the last request on this session; drives the idle TTL. */
+  lastActivity: number;
   /**
    * OAuth client the session was created for. Later requests on the session
    * must come from the same client (NEV-1848): a restricted (read-only)
@@ -683,30 +692,73 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
 
-  // CORS: expose Mcp-Session-Id so browser-based clients can read it.
+  // -------------------------------------------------------------------------
+  // Origin validation + CORS
   //
-  // The `MCP_ALLOWED_ORIGINS` environment variable controls allowed origins.
-  // In development, leave it unset to default to `*`.
-  // In production, set it to a comma-separated list of allowed origins, e.g.:
-  //   MCP_ALLOWED_ORIGINS=https://claude.ai,https://chatgpt.com
-  const allowedOriginsEnv = process.env['MCP_ALLOWED_ORIGINS'];
-  const corsOrigin: cors.CorsOptions['origin'] = allowedOriginsEnv
-    ? allowedOriginsEnv.split(',').map((o) => o.trim()).filter(Boolean)
-    : '*';
+  // MCP streamable HTTP requires servers to validate `Origin`. Rules:
+  //   - No `Origin` header (claude.ai / ChatGPT backends, helpbot, CLI): never
+  //     rejected — those callers are servers, not browsers.
+  //   - `Origin` present and not in the allowlist: 403, nothing is dispatched.
+  //   - `Origin` present and allowed: CORS headers reflect that single origin
+  //     (never `*`, unless `MCP_ALLOWED_ORIGINS=*` is set explicitly).
+  //   - `GET/HEAD/OPTIONS /.well-known/*` are public metadata and stay
+  //     CORS-open (`*`) so browser-based clients can discover the server.
+  //   - The server's own origin is always allowed: the OAuth login page posts
+  //     its form back to it.
+  //
+  // See `origin-policy.ts` for the allowlist syntax and defaults.
+  // -------------------------------------------------------------------------
 
-  if (allowedOriginsEnv) {
-    logger.info({ allowedOrigins: allowedOriginsEnv }, 'CORS restricted to configured origins');
+  const originPolicy = buildOriginPolicy({
+    rawAllowedOrigins: process.env[ALLOWED_ORIGINS_ENV],
+    serverUrl: config.mcpServerUrl,
+    nodeEnv: process.env['NODE_ENV'],
+  });
+  if (originPolicy.allowAll) {
+    logger.warn(`${ALLOWED_ORIGINS_ENV}=* — Origin validation disabled and CORS open to every origin`);
   } else {
-    logger.warn('CORS origin: * — set MCP_ALLOWED_ORIGINS for production');
+    logger.info(
+      { origins: originPolicy.exactOrigins, wildcards: originPolicy.wildcardOrigins },
+      'Origin validation active'
+    );
   }
 
-  app.use(
-    cors({
-      origin: corsOrigin,
-      exposedHeaders: ['Mcp-Session-Id'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'Last-Event-ID'],
-    })
-  );
+  const corsSettings = {
+    exposedHeaders: ['Mcp-Session-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'Mcp-Protocol-Version', 'Last-Event-ID'],
+  };
+  const publicMetadataCors = cors({ origin: '*', ...corsSettings });
+  const restrictedCors = cors({
+    origin: originPolicy.allowAll
+      ? '*'
+      : (origin, cb) => cb(null, Boolean(origin) && originPolicy.isAllowed(origin as string)),
+    ...corsSettings,
+  });
+
+  app.use((req: Request, res: Response, next: NextFunction): void => {
+    if (req.path.startsWith('/.well-known/') && ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      publicMetadataCors(req, res, next);
+      return;
+    }
+
+    const origin = req.headers.origin;
+    if (typeof origin === 'string' && !originPolicy.isAllowed(origin)) {
+      // Browsers send `Origin: null` on a form POST that followed a cross-site
+      // redirect. The login form is credential-gated (email + password in the
+      // body), so it is the one place a `null` origin is tolerated.
+      const isLoginFormPost = origin === 'null' && req.method === 'POST' && req.path === '/authorize';
+      if (!isLoginFormPost) {
+        logger.warn({ origin, method: req.method, path: req.path }, 'Request rejected: Origin not allowed');
+        res.status(403).json({
+          jsonrpc: '2.0',
+          error: { code: -32000, message: 'Forbidden: Origin not allowed' },
+          id: null,
+        });
+        return;
+      }
+    }
+    restrictedCors(req, res, next);
+  });
 
   // -------------------------------------------------------------------------
   // OAuth stores + provider
@@ -745,6 +797,75 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   /** `true` when the request's token belongs to the client that owns the session. */
   function callerOwnsSession(req: Request, sessionId: string): boolean {
     return req.auth?.clientId === activeSessions[sessionId]?.clientId;
+  }
+
+  // -------------------------------------------------------------------------
+  // Session lifetime — idle TTL + 404 for unknown sessions
+  //
+  // A session expires after `sessionIdleTtlMs` WITHOUT requests (each request
+  // refreshes `lastActivity`), not after a fixed time since creation. The
+  // lookup helpers below also enforce the TTL on access, so an expired session
+  // is never served even if the periodic sweep has not run yet.
+  // -------------------------------------------------------------------------
+
+  const sessionIdleTtlMs =
+    config.sessionIdleTtlMs ?? parseSessionIdleTtlMs(process.env[SESSION_IDLE_TTL_ENV]);
+
+  /** Closes and forgets an authenticated session (idempotent). */
+  function dropSession(sessionId: string, reason: string): void {
+    const session = activeSessions[sessionId];
+    if (!session) return;
+    logger.info({ sessionId, reason }, 'Closing session');
+    delete activeSessions[sessionId];
+    session.transport.close().catch(() => {
+      // Ignore errors during cleanup — session may already be closed
+    });
+  }
+
+  /** Returns the live (non-expired) authenticated session, expiring it on access if idle. */
+  function findSession(sessionId: string | undefined): (typeof activeSessions)[string] | undefined {
+    if (!sessionId) return undefined;
+    const session = activeSessions[sessionId];
+    if (!session) return undefined;
+    if (isIdleExpired(session.lastActivity, Date.now(), sessionIdleTtlMs)) {
+      dropSession(sessionId, 'idle-expired');
+      return undefined;
+    }
+    return session;
+  }
+
+  /** Marks the session active now and again when the response finishes (long tool calls). */
+  function touchSession(session: { lastActivity: number }, res: Response): void {
+    session.lastActivity = Date.now();
+    res.once('close', () => {
+      session.lastActivity = Date.now();
+    });
+  }
+
+  /** Returns the live anonymous discovery session, expiring it on access if idle. */
+  function findAnonSession(sessionId: string | undefined): (typeof anonSessions)[string] | undefined {
+    if (!sessionId) return undefined;
+    const session = anonSessions[sessionId];
+    if (!session) return undefined;
+    if (isIdleExpired(session.lastActivity, Date.now(), ANON_SESSION_IDLE_TTL_MS)) {
+      delete anonSessions[sessionId];
+      session.transport.close().catch(() => undefined);
+      return undefined;
+    }
+    return session;
+  }
+
+  /**
+   * HTTP 404 for a session id the server does not know (never created,
+   * expired, or lost in a restart/deploy). The MCP streamable HTTP spec
+   * requires 404 so the client re-initialises; a 400 would read as a client bug.
+   */
+  function sendSessionNotFound(res: Response): void {
+    res.status(404).json({
+      jsonrpc: '2.0',
+      error: { code: -32001, message: 'Session not found: the session expired or is unknown. Start a new session by sending an initialize request.' },
+      id: null,
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -816,6 +937,8 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   const anonSessions: Record<string, {
     transport: StreamableHTTPServerTransport;
     createdAt: Date;
+    /** Epoch ms of the last request on this session; drives the idle TTL. */
+    lastActivity: number;
   }> = {};
 
   // -------------------------------------------------------------------------
@@ -897,7 +1020,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
 
     // Unauthenticated path — check if this is a resuming anon session.
     const sessionId = req.headers['mcp-session-id'] as string | undefined;
-    if (sessionId && anonSessions[sessionId]) {
+    if (sessionId && findAnonSession(sessionId)) {
       // Scanner is resuming an existing anonymous session. Rate-limit applies
       // here too: without it a scanner could bypass the 30 req/min cap by
       // opening a session once and then hammering the resume path.
@@ -943,8 +1066,10 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
       // ------------------------------------------------------------------
       if (!hasAuth) {
         // Resume an existing anonymous session.
-        if (sessionId && anonSessions[sessionId]) {
-          await anonSessions[sessionId].transport.handleRequest(req, res, req.body);
+        const anonSession = findAnonSession(sessionId);
+        if (anonSession) {
+          touchSession(anonSession, res);
+          await anonSession.transport.handleRequest(req, res, req.body);
           return;
         }
 
@@ -1022,6 +1147,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
               anonSessions[newSessionId] = {
                 transport: anonTransport,
                 createdAt: new Date(),
+                lastActivity: Date.now(),
               };
             },
           });
@@ -1049,6 +1175,13 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
           return;
         }
 
+        // A session id we do not know (expired or lost on restart): 404 so the
+        // scanner re-initialises instead of treating the server as broken.
+        if (sessionId) {
+          sendSessionNotFound(res);
+          return;
+        }
+
         // Unauthenticated non-discovery request — should not reach here
         // because lazyAuthMiddleware already blocked it, but guard for safety.
         send401(res);
@@ -1060,7 +1193,8 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
       // ------------------------------------------------------------------
 
       // Reuse existing session transport
-      if (sessionId && activeSessions[sessionId]) {
+      const existingSession = findSession(sessionId);
+      if (sessionId && existingSession) {
         if (!callerOwnsSession(req, sessionId)) {
           res.status(403).json({
             jsonrpc: '2.0',
@@ -1069,7 +1203,16 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
           });
           return;
         }
-        await activeSessions[sessionId].transport.handleRequest(req, res, req.body);
+        touchSession(existingSession, res);
+        await existingSession.transport.handleRequest(req, res, req.body);
+        return;
+      }
+
+      // A session id the server does not know (expired, terminated, or lost in
+      // a restart/deploy): 404 per the streamable HTTP spec so the client
+      // re-initialises.
+      if (sessionId) {
+        sendSessionNotFound(res);
         return;
       }
 
@@ -1169,6 +1312,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
               transport,
               dataClient: sessionDataClient,
               createdAt: new Date(),
+              lastActivity: Date.now(),
               clientId: sessionClientId,
             };
           },
@@ -1209,12 +1353,12 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
         return;
       }
 
-      // Invalid request: has session ID but no matching session, or POST without init
+      // Malformed request: no session id and not an initialize request
       res.status(400).json({
         jsonrpc: '2.0',
         error: {
           code: -32000,
-          message: 'Bad Request: No valid session ID provided',
+          message: 'Bad Request: Mcp-Session-Id header required (or send an initialize request to start a session)',
         },
         id: null,
       });
@@ -1262,8 +1406,13 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   app.get('/', mcpRateLimiter, bearerAuth, async (req: Request, res: Response): Promise<void> => {
     const sessionId = req.headers['mcp-session-id'] as string | undefined;
 
-    if (!sessionId || !activeSessions[sessionId]) {
-      res.status(400).send('Invalid or missing Mcp-Session-Id header');
+    if (!sessionId) {
+      res.status(400).send('Missing Mcp-Session-Id header');
+      return;
+    }
+    const session = findSession(sessionId);
+    if (!session) {
+      sendSessionNotFound(res);
       return;
     }
 
@@ -1272,13 +1421,14 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
       return;
     }
 
+    touchSession(session, res);
     const lastEventId = req.headers['last-event-id'];
     if (lastEventId) {
       logger.debug({ sessionId, lastEventId }, 'SSE resume');
     }
 
     try {
-      await activeSessions[sessionId].transport.handleRequest(req, res);
+      await session.transport.handleRequest(req, res);
     } catch (err) {
       logger.error({ err }, 'Error handling GET /');
       if (!res.headersSent) {
@@ -1294,8 +1444,13 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   app.delete('/', mcpRateLimiter, bearerAuth, async (req: Request, res: Response): Promise<void> => {
     const sessionId = req.headers['mcp-session-id'] as string | undefined;
 
-    if (!sessionId || !activeSessions[sessionId]) {
-      res.status(400).send('Invalid or missing Mcp-Session-Id header');
+    if (!sessionId) {
+      res.status(400).send('Missing Mcp-Session-Id header');
+      return;
+    }
+    const session = findSession(sessionId);
+    if (!session) {
+      sendSessionNotFound(res);
       return;
     }
 
@@ -1307,7 +1462,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     logger.info({ sessionId }, 'Session termination requested');
 
     try {
-      await activeSessions[sessionId].transport.handleRequest(req, res);
+      await session.transport.handleRequest(req, res);
     } catch (err) {
       logger.error({ err }, 'Error handling DELETE /');
       if (!res.headersSent) {
@@ -1319,50 +1474,46 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   // Health check is registered at the top of the middleware stack (before rate limiters).
 
   // -------------------------------------------------------------------------
-  // Orphaned session cleanup (every 30 minutes)
+  // Idle session sweep
   // -------------------------------------------------------------------------
 
   /**
-   * Periodic cleanup for sessions that were not closed via the transport
-   * `onclose` event (e.g., clients that disconnected without a DELETE /).
-   * Authenticated sessions older than 30 minutes are considered orphaned.
-   * Anonymous discovery sessions use the shorter ANON_SESSION_MAX_AGE_MS TTL
-   * (5 minutes) since they hold no state worth preserving.
+   * Periodic sweep for sessions that were not closed via the transport
+   * `onclose` event (clients that vanished without DELETE /). A session is
+   * swept once it has been IDLE longer than `sessionIdleTtlMs` (default 30
+   * minutes since its LAST request); anonymous discovery sessions use the
+   * shorter `ANON_SESSION_IDLE_TTL_MS`. Expiry is also enforced on access
+   * (`findSession`), so the sweep only bounds memory.
    */
-  const SESSION_MAX_AGE_MS = 30 * 60 * 1000; // 30 minutes
   const cleanupInterval = setInterval(() => {
     const now = Date.now();
 
-    // Clean up orphaned authenticated sessions (30-minute TTL).
-    const orphaned = Object.entries(activeSessions).filter(
-      ([, { createdAt }]) => now - createdAt.getTime() > SESSION_MAX_AGE_MS
-    );
-    for (const [sid] of orphaned) {
-      logger.info({ sessionId: sid }, 'Cleaning up orphaned session');
-      activeSessions[sid].transport.close().catch(() => {
-        // Ignore errors during cleanup — session may already be closed
-      });
-      delete activeSessions[sid];
+    let swept = 0;
+    for (const [sid, session] of Object.entries(activeSessions)) {
+      if (isIdleExpired(session.lastActivity, now, sessionIdleTtlMs)) {
+        dropSession(sid, 'idle-expired');
+        swept++;
+      }
     }
-    if (orphaned.length > 0) {
-      logger.info({ count: orphaned.length }, 'Orphaned sessions cleaned up');
+    if (swept > 0) {
+      logger.info({ count: swept }, 'Idle sessions cleaned up');
     }
 
-    // Clean up expired anonymous discovery sessions (5-minute TTL).
-    const expiredAnon = Object.entries(anonSessions).filter(
-      ([, { createdAt }]) => now - createdAt.getTime() > ANON_SESSION_MAX_AGE_MS
-    );
-    for (const [sid] of expiredAnon) {
-      logger.info({ sessionId: sid, type: 'anonymous' }, 'Cleaning up expired anonymous session');
-      anonSessions[sid].transport.close().catch(() => {
-        // Ignore errors during cleanup
-      });
-      delete anonSessions[sid];
+    let sweptAnon = 0;
+    for (const [sid, session] of Object.entries(anonSessions)) {
+      if (isIdleExpired(session.lastActivity, now, ANON_SESSION_IDLE_TTL_MS)) {
+        logger.info({ sessionId: sid, type: 'anonymous' }, 'Cleaning up idle anonymous session');
+        delete anonSessions[sid];
+        session.transport.close().catch(() => {
+          // Ignore errors during cleanup
+        });
+        sweptAnon++;
+      }
     }
-    if (expiredAnon.length > 0) {
-      logger.info({ count: expiredAnon.length }, 'Expired anonymous sessions cleaned up');
+    if (sweptAnon > 0) {
+      logger.info({ count: sweptAnon }, 'Idle anonymous sessions cleaned up');
     }
-  }, SESSION_MAX_AGE_MS);
+  }, config.sessionSweepIntervalMs ?? SESSION_SWEEP_INTERVAL_MS);
 
   // Prevent the interval from keeping the process alive on graceful shutdown
   cleanupInterval.unref();
