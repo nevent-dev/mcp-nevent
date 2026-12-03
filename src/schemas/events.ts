@@ -123,7 +123,7 @@ export const ListEventsSchema = {
 // ---------------------------------------------------------------------------
 
 /** Views of `nevent_event_sales_provenance`, one per nev-data-api endpoint. */
-export const SALES_PROVENANCE_VIEWS = ['overview', 'summary', 'daily', 'campaigns'] as const;
+export const SALES_PROVENANCE_VIEWS = ['overview', 'summary', 'daily', 'campaigns', 'purchases'] as const;
 export type SalesProvenanceView = (typeof SALES_PROVENANCE_VIEWS)[number];
 
 /** Populations of purchases (nev-data-api contract). */
@@ -150,12 +150,13 @@ export const SALES_DAILY_DIMENSIONS = ['provider', 'distribution', 'purchaseChan
 export const SALES_MARKETING_LEVELS = ['source', 'medium', 'campaign'] as const;
 
 export const SALES_SUMMARY_MAX_TOP = 50;
+export const SALES_PURCHASES_MAX_PAGE_SIZE = 100;
 export const SALES_DAILY_MAX_TOP = 10;
 
 /**
  * Input schema for `nevent_event_sales_provenance`.
  *
- * One tool, four views. The view decides which optional parameters apply; the handler
+ * One tool, five views. The view decides which optional parameters apply; the handler
  * rejects the ones that do not instead of silently ignoring them.
  */
 export const EventSalesProvenanceSchema = {
@@ -168,7 +169,8 @@ export const EventSalesProvenanceSchema = {
       'What to return. summary (default): sales grouped by provider / distribution / purchase channel / promo code / marketing (UTM). ' +
       'daily: dense day-by-day series stacked by one distribution dimension. ' +
       'campaigns: sales attributed to Nevent campaigns through tracking links. ' +
-      'overview: totals, coverage and data freshness per block.'
+      'overview: totals, coverage and data freshness per block. ' +
+      'purchases: the individual purchases behind ONE summary group (needs key; at most 100 per page).'
     ),
 
   from: isoDay.describe('First purchase day, YYYY-MM-DD (local day of tz). Required by every view.'),
@@ -240,6 +242,30 @@ export const EventSalesProvenanceSchema = {
     .max(100)
     .optional()
     .describe('summary only: filter groups by text (max 100 chars).'),
+
+  key: z
+    .string()
+    .regex(/^[A-Za-z0-9_:\-]{1,4100}$/, 'Must be a group key returned by a previous summary call')
+    .optional()
+    .describe(
+      'purchases only, required: the key of the summary group to open, copied verbatim from a summary response ' +
+      '(the «Otros» bucket key works too and needs currency). Use the same dimension / level / parent as that summary call.'
+    ),
+
+  page: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe('purchases only: page number, STARTING AT 1 (unlike nevent_list_events). Default 1.'),
+
+  page_size: z
+    .number()
+    .int()
+    .min(1)
+    .max(SALES_PURCHASES_MAX_PAGE_SIZE)
+    .optional()
+    .describe(`purchases only: rows per page (1-${SALES_PURCHASES_MAX_PAGE_SIZE}). Default 50.`),
 };
 
 // ---------------------------------------------------------------------------
@@ -297,4 +323,232 @@ export const GetCampaignUnsubscribesSchema = {
       'reasons: voluntary unsubscribe reasons grouped into canonical buckets. ' +
       'segment_breakdown: unsubscribes and complaints per segment (empty when the campaign has a single segment or no attribution).'
     ),
+};
+
+// ---------------------------------------------------------------------------
+// nevent_get_event
+// ---------------------------------------------------------------------------
+
+/** Views of `nevent_get_event`. */
+export const EVENT_VIEWS = [
+  'details',
+  'tickets',
+  'availability',
+  'attendance',
+  'abandoned_carts',
+  'ratings',
+  'lineup',
+  'web_traffic',
+  'campaign_performance',
+] as const;
+export type EventView = (typeof EVENT_VIEWS)[number];
+
+export const EVENT_RATINGS_MAX_PAGE_SIZE = 50;
+
+/**
+ * Input schema for `nevent_get_event`.
+ *
+ * One tool, nine views of ONE event. Params that a view ignores are rejected by the handler.
+ */
+export const GetEventSchema = {
+  event_id: eventId,
+
+  view: z
+    .enum(EVENT_VIEWS)
+    .optional()
+    .describe(
+      'What to read. details (default): name, state, dates, venue, URL, description. ' +
+      'tickets: ticket types with prices, quantity and sold. availability: tickets still on sale per ticket type. ' +
+      'attendance: tickets issued, scanned and holders (needs published contact profiles). ' +
+      'abandoned_carts: abandoned and recovered carts with their value (needs published contact profiles). ' +
+      'ratings: attendee ratings of the event with statistics. lineup: sessions, performers, artists and genres. ' +
+      'web_traffic: Google Analytics 4 traffic of the event pages (needs GA4 connected). ' +
+      'campaign_performance: results of the paid campaigns linked to the event.'
+    ),
+
+  from: isoDay
+    .optional()
+    .describe('web_traffic / campaign_performance only: first day, YYYY-MM-DD. Default: last 28 days.'),
+
+  to: isoDay
+    .optional()
+    .describe('web_traffic / campaign_performance only: last day, YYYY-MM-DD, inclusive.'),
+
+  page: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('ratings only: zero-based page of ratings. Default 0.'),
+
+  page_size: z
+    .number()
+    .int()
+    .min(1)
+    .max(EVENT_RATINGS_MAX_PAGE_SIZE)
+    .optional()
+    .describe(`ratings only: ratings per page (1-${EVENT_RATINGS_MAX_PAGE_SIZE}). Default 20.`),
+};
+
+// ---------------------------------------------------------------------------
+// nevent_list_sales
+// ---------------------------------------------------------------------------
+
+/** Stored purchase states nev-api filters on. */
+export const SALES_STATES = ['PENDING', 'SUCCEEDED', 'FAILED', 'COMPLETE', 'REFUNDED', 'PENDING_APPROVAL'] as const;
+
+/** Kinds of sale. */
+export const SALES_TYPES = ['all', 'tickets', 'cashless', 'shop'] as const;
+
+export const LIST_SALES_DEFAULT_SIZE = 25;
+export const LIST_SALES_MAX_SIZE = 50;
+
+const dayOrInstant = z
+  .string()
+  .regex(
+    /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/,
+    'Must be YYYY-MM-DD (UTC day) or an ISO-8601 instant with zone'
+  );
+
+/**
+ * Input schema for `nevent_list_sales`.
+ *
+ * Without purchase_id: the paged list of sales (nev-api GET /purchases/admin).
+ * With purchase_id: the admin detail of that one sale; no other param applies.
+ */
+export const ListSalesSchema = {
+  purchase_id: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/, 'Must be a purchase ID')
+    .optional()
+    .describe('Read the detail of ONE sale (buyer, amounts, tickets, items, status history). Take it from a list row. Do not combine with other params.'),
+
+  search: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .optional()
+    .describe('Purchase id, buyer email, buyer name, provider reference or store order number (#1025). Max 256 characters and 10 words.'),
+
+  states: z
+    .array(z.enum(SALES_STATES))
+    .min(1)
+    .max(SALES_STATES.length)
+    .optional()
+    .describe('Keep only these stored states. SUCCEEDED / COMPLETE are paid sales; REFUNDED, FAILED, PENDING and PENDING_APPROVAL are not collected revenue.'),
+
+  type: z
+    .enum(SALES_TYPES)
+    .optional()
+    .describe('all (default), tickets, cashless (wallet top-ups and spend) or shop (store orders, e.g. Shopify).'),
+
+  event_id: eventId.optional(),
+
+  from: dayOrInstant
+    .optional()
+    .describe('Earliest purchase: YYYY-MM-DD (UTC day start) or an ISO-8601 instant with zone.'),
+
+  to: dayOrInstant
+    .optional()
+    .describe('Latest purchase, inclusive: YYYY-MM-DD (UTC day end) or an ISO-8601 instant with zone.'),
+
+  min_amount_cents: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('Minimum total in minor units (cents), inclusive.'),
+
+  max_amount_cents: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('Maximum total in minor units (cents), inclusive.'),
+
+  sort_by: z
+    .enum(['purchasedAt', 'totalPrice'])
+    .optional()
+    .describe('Default purchasedAt.'),
+
+  sort_dir: z
+    .enum(['asc', 'desc'])
+    .optional()
+    .describe('Default desc (newest / largest first).'),
+
+  page: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('Zero-based page. Beyond offsetLimit use cursor instead.'),
+
+  page_size: z
+    .number()
+    .int()
+    .min(1)
+    .max(LIST_SALES_MAX_SIZE)
+    .optional()
+    .describe(`Sales per page (1-${LIST_SALES_MAX_SIZE}). Default ${LIST_SALES_DEFAULT_SIZE}. Rows carry buyer name and email: ask for the smallest page that answers the question.`),
+
+  cursor: z
+    .string()
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe('Opaque cursor copied from cursors.next (or cursors.prev) of the previous response. Replaces page.'),
+
+  edge: z
+    .enum(['last'])
+    .optional()
+    .describe('last: jump to the last page.'),
+};
+
+// ---------------------------------------------------------------------------
+// nevent_list_editions
+// ---------------------------------------------------------------------------
+
+export const LIST_EDITIONS_DEFAULT_SIZE = 20;
+export const LIST_EDITIONS_MAX_SIZE = 50;
+
+/**
+ * Input schema for `nevent_list_editions`.
+ *
+ * Without edition_id: the paged list of editions. With edition_id: the detail (or history) of one.
+ */
+export const ListEditionsSchema = {
+  edition_id: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/, 'Must be an edition ID')
+    .optional()
+    .describe('Read ONE edition with its current events. Take it from the list.'),
+
+  view: z
+    .enum(['detail', 'history'])
+    .optional()
+    .describe('With edition_id: detail (default) = the edition and its current events; history = every revision of its events, oldest first.'),
+
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .optional()
+    .describe('List only: name contains this text (ignores case and accents).'),
+
+  page: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('Zero-based page (list and history). Default 0.'),
+
+  page_size: z
+    .number()
+    .int()
+    .min(1)
+    .max(LIST_EDITIONS_MAX_SIZE)
+    .optional()
+    .describe(`Rows per page (1-${LIST_EDITIONS_MAX_SIZE}). Default ${LIST_EDITIONS_DEFAULT_SIZE}.`),
 };
