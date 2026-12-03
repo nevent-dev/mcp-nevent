@@ -111,6 +111,12 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import { createNeventServer, getToolCount } from '../server.js';
+import {
+  OAUTH_WRITES_PER_HOUR_ENV,
+  WriteRateLimiter,
+  parseOAuthWritesPerHour,
+  writeLimitKey,
+} from '../tools/write-rate-limit.js';
 import { DataClient } from '../clients/data-client.js';
 import { PaidMediaClient } from '../clients/paid-media-client.js';
 import { SessionClients } from '../clients/session-clients.js';
@@ -253,6 +259,12 @@ export interface HttpTransportConfig {
   sessionIdleTtlMs?: number;
   /** How often idle sessions are swept, in ms. Default: 60 s. Mainly for tests. */
   sessionSweepIntervalMs?: number;
+  /**
+   * Max write (WRITE/DELETE) tool calls per user+tenant per hour across all of
+   * the user's OAuth sessions; `0` disables the limit. Defaults to
+   * `MCP_OAUTH_WRITES_PER_HOUR` (60 when unset). READ tools are never limited.
+   */
+  writesPerHour?: number;
 }
 
 /** Result of `createHttpApp()` — app plus a shutdown function. */
@@ -811,6 +823,32 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   const sessionIdleTtlMs =
     config.sessionIdleTtlMs ?? parseSessionIdleTtlMs(process.env[SESSION_IDLE_TTL_ENV]);
 
+  // -------------------------------------------------------------------------
+  // Per-user write budget (OAuth sessions)
+  //
+  // One limiter for the whole app, keyed by tenant+user, so opening a new
+  // session does not reset the budget. WRITE/DELETE tools consume a unit;
+  // READ tools are never limited. `0` disables it.
+  // -------------------------------------------------------------------------
+
+  let writesPerHour = config.writesPerHour;
+  if (writesPerHour === undefined) {
+    const parsed = parseOAuthWritesPerHour(process.env[OAUTH_WRITES_PER_HOUR_ENV]);
+    if (parsed.invalid) {
+      logger.error(
+        { value: process.env[OAUTH_WRITES_PER_HOUR_ENV], using: parsed.value },
+        `${OAUTH_WRITES_PER_HOUR_ENV} is invalid (expected an integer 0-1000); using the default`
+      );
+    }
+    writesPerHour = parsed.value;
+  }
+  const writeLimiter = writesPerHour > 0 ? new WriteRateLimiter(writesPerHour) : undefined;
+  const stopWritePurge = writeLimiter?.startPurgeTimer();
+  logger.info(
+    { writesPerHour: writeLimiter ? writesPerHour : 'disabled' },
+    'OAuth per-user write limit'
+  );
+
   /** Closes and forgets an authenticated session (idempotent). */
   function dropSession(sessionId: string, reason: string): void {
     const session = activeSessions[sessionId];
@@ -1343,6 +1381,9 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
           paidMediaClient: sessionPaidMediaClient,
           sessionClients,
           toolFilter,
+          ...(writeLimiter && sessionUserId
+            ? { writeRateLimit: { limiter: writeLimiter, key: writeLimitKey(sessionHomeTenantId ?? '', sessionUserId) } }
+            : {}),
           userId: sessionUserId ?? undefined,
           getSessionId: () => transport.sessionId ?? null,
         });
@@ -1525,6 +1566,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   const shutdown = async (): Promise<void> => {
     logger.info('Shutting down HTTP transport...');
     clearInterval(cleanupInterval);
+    stopWritePurge?.();
 
     // Close all authenticated sessions.
     const sessionIds = Object.keys(activeSessions);

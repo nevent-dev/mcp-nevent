@@ -1,5 +1,5 @@
 /**
- * Per-principal hourly write limit for `bearer-passthrough` (NEV-1854).
+ * Per-principal hourly write limit (bearer-passthrough NEV-1854, and OAuth sessions).
  *
  * The write tools are reachable by a model acting for a person, so a runaway
  * or injected conversation must not be able to fire unbounded writes (sends,
@@ -23,7 +23,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getToolOperationType, isOperationAllowed } from '../config/operation-mode.js';
 
-/** Env var holding the max writes per principal per hour. */
+/** Env var holding the max writes per principal per hour (bearer-passthrough). */
 export const WRITES_PER_HOUR_ENV = 'MCP_BEARER_PASSTHROUGH_WRITES_PER_HOUR';
 /** Default budget when the env var is unset. */
 export const DEFAULT_WRITES_PER_HOUR = 30;
@@ -44,6 +44,29 @@ export function parseWritesPerHour(raw: string | undefined): number {
     throw new Error(`${WRITES_PER_HOUR_ENV} must be between 1 and ${MAX_WRITES_PER_HOUR}.`);
   }
   return n;
+}
+
+/** Env var holding the max writes per user per hour in OAuth (claude.ai / ChatGPT) sessions. */
+export const OAUTH_WRITES_PER_HOUR_ENV = 'MCP_OAUTH_WRITES_PER_HOUR';
+/** Default budget for OAuth sessions when the env var is unset. */
+export const DEFAULT_OAUTH_WRITES_PER_HOUR = 60;
+
+/**
+ * Parses `MCP_OAUTH_WRITES_PER_HOUR`.
+ *
+ * - unset/blank -> {@link DEFAULT_OAUTH_WRITES_PER_HOUR} (60)
+ * - `0` -> `0`, meaning the limit is DISABLED
+ * - integer 1..1000 -> that budget
+ * - anything else -> `invalid: true` with the default, so a typo never takes the
+ *   server down and never silently removes the limit.
+ */
+export function parseOAuthWritesPerHour(raw: string | undefined): { value: number; invalid: boolean } {
+  const text = (raw ?? '').trim();
+  if (text === '') return { value: DEFAULT_OAUTH_WRITES_PER_HOUR, invalid: false };
+  if (!/^\d{1,5}$/.test(text)) return { value: DEFAULT_OAUTH_WRITES_PER_HOUR, invalid: true };
+  const n = Number(text);
+  if (n > MAX_WRITES_PER_HOUR) return { value: DEFAULT_OAUTH_WRITES_PER_HOUR, invalid: true };
+  return { value: n, invalid: false };
 }
 
 /** Collision-free limiter key for a tenant+user pair. */
@@ -137,8 +160,11 @@ export function applyWriteRateLimit(
             type: 'invalid_request',
             code: 'write_rate_limit_exceeded',
             message:
-              `Write limit reached: at most ${limiter.max} write operations per hour are allowed per user. ` +
-              `Nothing was executed. Retry in about ${Math.ceil(verdict.retryAfterSeconds / 60)} minute(s).`,
+              `[Nevent write limit] Write limit reached: at most ${limiter.max} write operations per hour are allowed per user. ` +
+              'Nothing was executed. Do not retry this call in a loop and do not try to work around the limit. ' +
+              'Tell the user plainly that the hourly limit on changes (creating, updating, sending or deleting) has been reached ' +
+              `and that they can continue in about ${Math.ceil(verdict.retryAfterSeconds / 60)} minute(s). ` +
+              'Read-only requests (listing, reading, reports, analytics) still work in the meantime.',
           },
         };
         return { content: [{ type: 'text', text: JSON.stringify(envelope, null, 2) }], isError: true };
