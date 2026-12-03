@@ -63,11 +63,22 @@ import { ShortUrlClient } from './clients/short-url-client.js';
 import { MediaClient } from './clients/media-client.js';
 import { TemplateClient } from './clients/template-client.js';
 import { applyCallObservability } from './tools/call-observability.js';
+import { applyToolMetadata } from './tools/tool-metadata.js';
 import { createToolCallLogger, applyLoggingToServer, type BearerPrincipalLogContext } from './tools/logging.js';
 import { applyWriteRateLimit, type WriteRateLimiter } from './tools/write-rate-limit.js';
 import { registerHelpTool } from './tools/help.js';
 import { NEVENT_MCP_INSTRUCTIONS } from './server-instructions.js';
 import { PKG_VERSION } from './version.js';
+
+// ---------------------------------------------------------------------------
+// Server identity
+// ---------------------------------------------------------------------------
+
+/** Server icons advertised in `serverInfo.icons` (MCP 2025-11-25). */
+export const SERVER_ICONS = [
+  { src: 'https://nevent.ai/android-chrome-512x512.png', mimeType: 'image/png', sizes: ['512x512'] },
+  { src: 'https://nevent.ai/favicon.svg', mimeType: 'image/svg+xml', sizes: ['any'] },
+];
 
 // ---------------------------------------------------------------------------
 // Server factory
@@ -333,9 +344,20 @@ export function createNeventServer(options: CreateNeventServerOptions): McpServe
   } = options;
 
   const server = new McpServer(
-    { name: 'nevent-mcp', version: PKG_VERSION },
+    {
+      name: 'nevent-mcp',
+      version: PKG_VERSION,
+      title: 'Nevent',
+      websiteUrl: 'https://nevent.ai',
+      // Public Nevent mark served by nevent.ai (nev-landing /public).
+      icons: SERVER_ICONS,
+    },
     { instructions: NEVENT_MCP_INSTRUCTIONS }
   );
+
+  // Explicit idempotentHint + top-level title on every tool. Innermost wrapper:
+  // applied before the observability/logging/limit/filter patches below.
+  applyToolMetadata(server);
 
   // ---------------------------------------------------------------------------
   // Per-invocation observability (always on): one `Tool call` log line per
