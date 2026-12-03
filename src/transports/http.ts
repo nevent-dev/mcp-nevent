@@ -276,7 +276,7 @@ export interface HttpAppResult {
  * Each entry holds the transport, the session's DataClient (authenticated
  * with the user's own nev-api JWT), and the creation timestamp for cleanup.
  */
-const activeSessions: Record<string, {
+type ActiveSession = {
   transport: StreamableHTTPServerTransport;
   dataClient: DataClient;
   createdAt: Date;
@@ -289,7 +289,9 @@ const activeSessions: Record<string, {
    * other way round.
    */
   clientId: string | undefined;
-}> = {};
+};
+
+const activeSessions = new Map<string, ActiveSession>();
 
 // ---------------------------------------------------------------------------
 // Rate limiters
@@ -637,7 +639,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
         hasPaidMediaClient: true,
         hasShortUrlClient: true,
       }),
-      activeSessions: Object.keys(activeSessions).length,
+      activeSessions: activeSessions.size,
       timestamp: new Date().toISOString(),
     });
   });
@@ -701,8 +703,8 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   //   - `Origin` present and not in the allowlist: 403, nothing is dispatched.
   //   - `Origin` present and allowed: CORS headers reflect that single origin
   //     (never `*`, unless `MCP_ALLOWED_ORIGINS=*` is set explicitly).
-  //   - `GET/HEAD/OPTIONS /.well-known/*` are public metadata and stay
-  //     CORS-open (`*`) so browser-based clients can discover the server.
+  //   - `GET/HEAD/OPTIONS /.well-known/*` are public metadata: no origin check,
+  //     and the SDK's metadata handlers keep them CORS-open for discovery.
   //   - The server's own origin is always allowed: the OAuth login page posts
   //     its form back to it.
   //
@@ -723,21 +725,19 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     );
   }
 
-  const corsSettings = {
+  const restrictedCors = cors({
+    // The origin was already checked by the guard below (403 when not allowed),
+    // so reflecting it here only ever reflects an allowlisted origin.
+    origin: (origin, cb) => cb(null, Boolean(origin) && originPolicy.isAllowed(origin as string)),
     exposedHeaders: ['Mcp-Session-Id'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'Mcp-Protocol-Version', 'Last-Event-ID'],
-  };
-  const publicMetadataCors = cors({ origin: '*', ...corsSettings });
-  const restrictedCors = cors({
-    origin: originPolicy.allowAll
-      ? '*'
-      : (origin, cb) => cb(null, Boolean(origin) && originPolicy.isAllowed(origin as string)),
-    ...corsSettings,
   });
 
   app.use((req: Request, res: Response, next: NextFunction): void => {
+    // Public OAuth metadata (RFC 8414 / 9728): no origin check; the SDK handlers
+    // that serve these paths add their own CORS headers.
     if (req.path.startsWith('/.well-known/') && ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      publicMetadataCors(req, res, next);
+      next();
       return;
     }
 
@@ -796,7 +796,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
 
   /** `true` when the request's token belongs to the client that owns the session. */
   function callerOwnsSession(req: Request, sessionId: string): boolean {
-    return req.auth?.clientId === activeSessions[sessionId]?.clientId;
+    return req.auth?.clientId === activeSessions.get(sessionId)?.clientId;
   }
 
   // -------------------------------------------------------------------------
@@ -839,19 +839,19 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
 
   /** Closes and forgets an authenticated session (idempotent). */
   function dropSession(sessionId: string, reason: string): void {
-    const session = activeSessions[sessionId];
+    const session = activeSessions.get(sessionId);
     if (!session) return;
     logger.info({ sessionId, reason }, 'Closing session');
-    delete activeSessions[sessionId];
+    activeSessions.delete(sessionId);
     session.transport.close().catch(() => {
       // Ignore errors during cleanup — session may already be closed
     });
   }
 
   /** Returns the live (non-expired) authenticated session, expiring it on access if idle. */
-  function findSession(sessionId: string | undefined): (typeof activeSessions)[string] | undefined {
+  function findSession(sessionId: string | undefined): ActiveSession | undefined {
     if (!sessionId) return undefined;
-    const session = activeSessions[sessionId];
+    const session = activeSessions.get(sessionId);
     if (!session) return undefined;
     if (isIdleExpired(session.lastActivity, Date.now(), sessionIdleTtlMs)) {
       dropSession(sessionId, 'idle-expired');
@@ -869,12 +869,12 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   }
 
   /** Returns the live anonymous discovery session, expiring it on access if idle. */
-  function findAnonSession(sessionId: string | undefined): (typeof anonSessions)[string] | undefined {
+  function findAnonSession(sessionId: string | undefined): AnonSession | undefined {
     if (!sessionId) return undefined;
-    const session = anonSessions[sessionId];
+    const session = anonSessions.get(sessionId);
     if (!session) return undefined;
     if (isIdleExpired(session.lastActivity, Date.now(), ANON_SESSION_IDLE_TTL_MS)) {
-      delete anonSessions[sessionId];
+      anonSessions.delete(sessionId);
       session.transport.close().catch(() => undefined);
       return undefined;
     }
@@ -960,12 +960,13 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
   // -------------------------------------------------------------------------
 
   /** Registry of active anonymous (unauthenticated) discovery sessions. */
-  const anonSessions: Record<string, {
+  type AnonSession = {
     transport: StreamableHTTPServerTransport;
     createdAt: Date;
     /** Epoch ms of the last request on this session; drives the idle TTL. */
     lastActivity: number;
-  }> = {};
+  };
+  const anonSessions = new Map<string, AnonSession>();
 
   // -------------------------------------------------------------------------
   // Lazy auth middleware (NEV-1776)
@@ -1170,19 +1171,19 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
             onsessioninitialized: (newSessionId: string) => {
               sessionRegistered = true;
               logger.info({ sessionId: newSessionId, type: 'anonymous' }, 'Anonymous discovery session initialized');
-              anonSessions[newSessionId] = {
+              anonSessions.set(newSessionId, {
                 transport: anonTransport,
                 createdAt: new Date(),
                 lastActivity: Date.now(),
-              };
+              });
             },
           });
 
           anonTransport.onclose = () => {
             const sid = anonTransport.sessionId;
-            if (sid && anonSessions[sid]) {
+            if (sid && anonSessions.has(sid)) {
               logger.info({ sessionId: sid, type: 'anonymous' }, 'Anonymous session closed');
-              delete anonSessions[sid];
+              anonSessions.delete(sid);
             }
           };
 
@@ -1334,22 +1335,22 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (newSessionId: string) => {
             logger.info({ sessionId: newSessionId }, 'Session initialized');
-            activeSessions[newSessionId] = {
+            activeSessions.set(newSessionId, {
               transport,
               dataClient: sessionDataClient,
               createdAt: new Date(),
               lastActivity: Date.now(),
               clientId: sessionClientId,
-            };
+            });
           },
         });
 
         // Clean up session on transport close
         transport.onclose = () => {
           const sid = transport.sessionId;
-          if (sid && activeSessions[sid]) {
+          if (sid && activeSessions.has(sid)) {
             logger.info({ sessionId: sid }, 'Session closed');
-            delete activeSessions[sid];
+            activeSessions.delete(sid);
           }
         };
 
@@ -1518,7 +1519,7 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     const now = Date.now();
 
     let swept = 0;
-    for (const [sid, session] of Object.entries(activeSessions)) {
+    for (const [sid, session] of [...activeSessions]) {
       if (isIdleExpired(session.lastActivity, now, sessionIdleTtlMs)) {
         dropSession(sid, 'idle-expired');
         swept++;
@@ -1529,10 +1530,10 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     }
 
     let sweptAnon = 0;
-    for (const [sid, session] of Object.entries(anonSessions)) {
+    for (const [sid, session] of [...anonSessions]) {
       if (isIdleExpired(session.lastActivity, now, ANON_SESSION_IDLE_TTL_MS)) {
         logger.info({ sessionId: sid, type: 'anonymous' }, 'Cleaning up idle anonymous session');
-        delete anonSessions[sid];
+        anonSessions.delete(sid);
         session.transport.close().catch(() => {
           // Ignore errors during cleanup
         });
@@ -1557,12 +1558,11 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     stopWritePurge?.();
 
     // Close all authenticated sessions.
-    const sessionIds = Object.keys(activeSessions);
     await Promise.allSettled(
-      sessionIds.map(async (sid) => {
+      [...activeSessions].map(async ([sid, session]) => {
         try {
-          await activeSessions[sid].transport.close();
-          delete activeSessions[sid];
+          await session.transport.close();
+          activeSessions.delete(sid);
         } catch (err) {
           logger.error({ err, sessionId: sid }, 'Error closing session during shutdown');
         }
@@ -1570,12 +1570,11 @@ export async function createHttpApp(config: HttpTransportConfig): Promise<HttpAp
     );
 
     // Close all anonymous discovery sessions.
-    const anonSessionIds = Object.keys(anonSessions);
     await Promise.allSettled(
-      anonSessionIds.map(async (sid) => {
+      [...anonSessions].map(async ([sid, session]) => {
         try {
-          await anonSessions[sid].transport.close();
-          delete anonSessions[sid];
+          await session.transport.close();
+          anonSessions.delete(sid);
         } catch (err) {
           logger.warn({ err, sessionId: sid }, 'Error closing anonymous session during shutdown');
         }

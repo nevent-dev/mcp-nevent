@@ -115,6 +115,22 @@ describe('sessions — 404 for unknown session, 400 for malformed', () => {
     expect(body.error.message).toMatch(/initialize/i);
   });
 
+  it('prototype property names as session id are just unknown sessions (404, never a crash)', async () => {
+    const { baseUrl } = await start();
+    for (const id of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      for (const headers of [{ ...MCP_HEADERS, ...AUTH() }, { ...MCP_HEADERS }]) {
+        const res = await fetch(baseUrl, {
+          method: 'POST',
+          headers: { ...headers, 'Mcp-Session-Id': id },
+          body: rpc(1, 'tools/list'),
+        });
+        expect(res.status, id).toBe(404);
+      }
+      const del = await fetch(baseUrl, { method: 'DELETE', headers: { ...AUTH(), 'Mcp-Session-Id': id } });
+      expect(del.status, id).toBe(404);
+    }
+  });
+
   it('POST without a session id that is not initialize stays 400', async () => {
     const { baseUrl } = await start();
     const res = await fetch(baseUrl, {
@@ -241,6 +257,16 @@ describe('origin policy (unit)', () => {
     expect(p.isAllowed('https://claude.ai')).toBe(false); // wildcard excludes apex
     expect(p.isAllowed('https://chatgpt.com')).toBe(false); // defaults replaced
     expect(p.isAllowed('https://mcp.nevent.ai')).toBe(true);
+  });
+
+  it('wildcards require the scheme and a bare origin (no path, credentials or look-alike hosts)', () => {
+    const p = buildOriginPolicy({ serverUrl, nodeEnv: 'production', rawAllowedOrigins: 'https://*.claude.ai' });
+    expect(p.isAllowed('http://a.claude.ai')).toBe(false);
+    expect(p.isAllowed('https://a.claude.ai/path')).toBe(false);
+    expect(p.isAllowed('https://user@a.claude.ai')).toBe(false);
+    expect(p.isAllowed('https://aclaude.ai')).toBe(false);
+    expect(p.isAllowed('https://a.claude.ai.evil.example')).toBe(false);
+    expect(p.isAllowed('https://a.claude.ai:8443')).toBe(true);
   });
 
   it('`*` disables the check explicitly', () => {

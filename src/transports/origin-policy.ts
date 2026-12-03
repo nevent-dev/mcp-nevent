@@ -61,17 +61,43 @@ export interface OriginPolicy {
   isAllowed(origin: string): boolean;
 }
 
-/** Lower-cases and drops a trailing slash so `https://Claude.ai/` equals `https://claude.ai`. */
+/** Lower-cases and drops trailing slashes so `https://Claude.ai/` equals `https://claude.ai`. */
 function normalize(origin: string): string {
-  return origin.trim().toLowerCase().replace(/\/+$/, '');
+  let o = origin.trim().toLowerCase();
+  while (o.endsWith('/')) o = o.slice(0, -1);
+  return o;
 }
 
-/** Compiles `https://*.example.com` to a matcher; `undefined` when not a wildcard entry. */
-function wildcardMatcher(entry: string): RegExp | undefined {
-  const match = /^(https?):\/\/\*\.([a-z0-9.-]+)$/.exec(entry);
-  if (!match) return undefined;
-  const host = match[2]!.replace(/\./g, '\\.');
-  return new RegExp(`^${match[1]}:\\/\\/[a-z0-9-]+(\\.[a-z0-9-]+)*\\.${host}(:\\d{1,5})?$`);
+/** A wildcard-subdomain entry such as `https://*.example.com`. */
+interface WildcardEntry {
+  entry: string;
+  protocol: 'http:' | 'https:';
+  /** Host suffix without the leading `*.`, e.g. `example.com`. */
+  suffix: string;
+}
+
+/** Parses `https://*.example.com`; `undefined` when `entry` is not a wildcard entry. */
+function parseWildcard(entry: string): WildcardEntry | undefined {
+  for (const scheme of ['https', 'http'] as const) {
+    const prefix = `${scheme}://*.`;
+    if (!entry.startsWith(prefix)) continue;
+    const suffix = entry.slice(prefix.length);
+    if (!/^[a-z0-9][a-z0-9.-]*$/.test(suffix) || suffix.includes('..')) return undefined;
+    return { entry, protocol: `${scheme}:`, suffix };
+  }
+  return undefined;
+}
+
+/** `true` when `origin` is a bare origin whose host is a (sub)domain of the wildcard's suffix. */
+function matchesWildcard(origin: string, w: WildcardEntry): boolean {
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  // `url.origin === origin` rejects paths, credentials and anything else but scheme://host[:port].
+  return url.origin === origin && url.protocol === w.protocol && url.hostname.endsWith(`.${w.suffix}`);
 }
 
 /**
@@ -91,11 +117,11 @@ export function buildOriginPolicy(opts: OriginPolicyOptions): OriginPolicy {
   const ownOrigin = normalize(opts.serverUrl.origin);
 
   const exact = new Set<string>([ownOrigin]);
-  const wildcards: Array<{ entry: string; re: RegExp }> = [];
+  const wildcards: WildcardEntry[] = [];
   for (const entry of entries) {
     if (entry === '*') continue;
-    const re = wildcardMatcher(entry);
-    if (re) wildcards.push({ entry, re });
+    const wildcard = parseWildcard(entry);
+    if (wildcard) wildcards.push(wildcard);
     else exact.add(entry);
   }
 
@@ -107,7 +133,7 @@ export function buildOriginPolicy(opts: OriginPolicyOptions): OriginPolicy {
       if (allowAll) return true;
       const o = normalize(origin);
       if (exact.has(o)) return true;
-      if (wildcards.some((w) => w.re.test(o))) return true;
+      if (wildcards.some((w) => matchesWildcard(o, w))) return true;
       return allowLocalhost && LOCAL_DEV_ORIGIN.test(o);
     },
   };
