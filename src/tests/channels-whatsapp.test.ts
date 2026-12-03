@@ -78,6 +78,13 @@ describe('nevent_list_whatsapp_templates (READ)', () => {
     expect(JSON.stringify(out)).not.toMatch(/meta-secret-id|secret-payload/);
   });
 
+  it('get: masks e-mails and phones typed into example values', async () => {
+    const { impl } = routedFetch({ [`GET ${BASE}/tpl1`]: draft({ variableExamples: { name: 'ana@example.com', phone: '+34 600 111 222' } }) });
+    const { server } = setupChannels(impl);
+    const out = parse(await server.invoke('nevent_list_whatsapp_templates', { view: 'get', template_id: 'tpl1' })) as Json;
+    expect(JSON.stringify(out.template.variableExamples)).not.toMatch(/ana@example|600 111 222/);
+  });
+
   it('get: needs template_id; the id is encoded in the path', async () => {
     const { impl } = routedFetch({});
     const { server } = setupChannels(impl);
@@ -134,6 +141,10 @@ describe('nevent_list_whatsapp_templates (READ)', () => {
       expect(errorOf(await server.invoke('nevent_list_whatsapp_templates', { view: 'pricing', start_date: '2026-11-01' })).code).toBe('period_required');
       expect(errorOf(await server.invoke('nevent_list_whatsapp_templates', { view: 'pricing', start_date: '2026-11-30', end_date: '2026-11-01' })).code).toBe('invalid_period');
       expect(errorOf(await server.invoke('nevent_list_whatsapp_templates', { view: 'pricing', start_date: '2025-01-01', end_date: '2026-11-01' })).code).toBe('period_too_long');
+      // exactly 366 days after start_date is still allowed
+      const edge = routedFetch({ [`GET ${API}/admin/whatsapp/config/pricing-analytics`]: { dataPoints: [] } });
+      const s2 = setupChannels(edge.impl);
+      expect(parse(await s2.server.invoke('nevent_list_whatsapp_templates', { view: 'pricing', start_date: '2025-11-01', end_date: '2026-11-02' }))['view']).toBe('pricing');
       expect(calls).toHaveLength(0);
     });
 
@@ -223,6 +234,39 @@ describe('nevent_manage_whatsapp_template (WRITE)', () => {
     expect(JSON.stringify(out)).not.toContain('secret-payload');
   });
 
+  it('update: merges variable_examples with the existing ones and carries a dynamic URL example over', async () => {
+    const existing = draft({
+      bodyText: 'Hola {{name}} de {{city}}',
+      variables: ['name', 'city'],
+      variableExamples: { name: 'Ana' },
+      buttons: [{ type: 'URL', text: 'Ver', url: 'https://example.com/t/{{code}}', hasDynamicUrl: true, exampleCode: 'ABC123' }],
+    });
+    const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: existing, [`PUT ${BASE}/tpl1`]: existing });
+    const { server } = setupChannels(impl);
+    await server.invoke('nevent_manage_whatsapp_template', { action: 'update', template_id: 'tpl1', variable_examples: { city: 'Madrid' } });
+    const body = calls[1]!.body as Json;
+    expect(body.variableExamples).toEqual({ name: 'Ana', city: 'Madrid' });
+    expect(body.buttons).toEqual([{ type: 'URL', text: 'Ver', url: 'https://example.com/t/{{code}}', exampleCode: 'ABC123' }]);
+  });
+
+  it('update: refuses to rewrite buttons it cannot write back (copy code, catalog) unless the full list is sent', async () => {
+    const existing = draft({ category: 'AUTHENTICATION', buttons: [{ type: 'COPY_CODE', text: 'Copiar', exampleCode: '123' }] });
+    const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: existing, [`PUT ${BASE}/tpl1`]: existing });
+    const { server } = setupChannels(impl);
+    expect(errorOf(await server.invoke('nevent_manage_whatsapp_template', { action: 'update', template_id: 'tpl1', body_text: 'x' })).code).toBe('template_buttons_not_supported');
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+    // sending the buttons explicitly is the caller's decision
+    await server.invoke('nevent_manage_whatsapp_template', { action: 'update', template_id: 'tpl1', body_text: 'x', buttons: [] });
+    expect(calls.some((c) => c.method === 'PUT')).toBe(true);
+  });
+
+  it('create and update ignore confirmed=false instead of rejecting it', async () => {
+    const { impl } = routedFetch({ [`GET ${BASE}/name-available`]: { available: true }, [`POST ${BASE}`]: draft() });
+    const { server } = setupChannels(impl);
+    const out = parse(await server.invoke('nevent_manage_whatsapp_template', { ...createArgs, confirmed: false })) as Json;
+    expect(out.done).toBe(true);
+  });
+
   it('update: "" removes the header and footer and [] removes the buttons', async () => {
     const { impl, calls } = routedFetch({ [`GET ${BASE}/tpl1`]: draft(), [`PUT ${BASE}/tpl1`]: draft() });
     const { server } = setupChannels(impl);
@@ -297,6 +341,10 @@ describe('nevent_submit_whatsapp_template (DELETE class)', () => {
     expect(error.message).toContain('recordatorio_evento');
     expect(error.message).toContain('MARKETING');
     expect(error.message).toContain('mañana abrimos puertas');
+    // everything Meta will receive is shown: header, footer and the buttons with their address
+    expect(error.message).toContain('Recordatorio');
+    expect(error.message).toContain('Nevent');
+    expect(error.message).toContain('URL: Ver entrada -> https://example.com/t');
     expect(calls.map((c) => c.method)).toEqual(['GET']);
   });
 

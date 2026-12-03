@@ -340,6 +340,7 @@ describe('nevent_review_registrations (WRITE)', () => {
     const { server } = setupChannels(impl);
     const error = errorOf(await server.invoke('nevent_review_registrations', { action: 'approve', purchase_ids: ids, confirmed: true }));
     expect(error.code).toBe('forbidden');
+    expect(error.message).toContain(`${ids[1]}=not_attempted`);
     expect(calls).toHaveLength(1);
   });
 

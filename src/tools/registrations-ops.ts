@@ -119,7 +119,9 @@ export function registerRegistrationOpsTools(server: McpServer, dataClient: Data
           error: {
             type: 'invalid_request',
             code: first?.error_code ?? 'no_registration_decided',
-            message: `NONE of the registrations was ${action === 'approve' ? 'approved' : 'rejected'}. ${first?.error ?? ''}`.trim(),
+            message:
+              `NONE of the registrations was ${action === 'approve' ? 'approved' : 'rejected'}. ${first?.error ?? ''} ` +
+              `Per registration: ${results.map((r) => `${r.purchase_id}=${r.status}${r.error_code ? `(${r.error_code})` : ''}`).join(', ')}.`.trim(),
           },
         });
       }

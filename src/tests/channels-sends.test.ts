@@ -124,10 +124,11 @@ describe('nevent_send_push', () => {
   });
 
   it('a plan without the app module (403) keeps the backend message', async () => {
-    const { impl } = routedFetch({ [`GET ${PREVIEW_URL}`]: status(403, { message: 'Tu plan actual (STARTER) no incluye acceso a esta funcionalidad.' }) });
+    const { impl, calls } = routedFetch({ [`GET ${PREVIEW_URL}`]: status(403, { message: 'Tu plan actual (STARTER) no incluye acceso a esta funcionalidad.' }) });
     const { server } = setupChannels(impl);
     const error = errorOf(await server.invoke('nevent_send_push', { ...push, confirmed: true }));
     expect(error.message).toContain('Tu plan actual');
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
   });
 });
 

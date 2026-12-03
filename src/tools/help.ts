@@ -522,7 +522,7 @@ All of them need the Admin or Owner role in the organization (nev-api enforces i
 - nevent_review_registrations(action=approve|reject, purchase_ids[1-25], confirmed) — approve issues the tickets free of charge at once; reject closes the registration; neither can be undone and Nevent does not e-mail the person. A reject, or more than one at a time, needs confirmed=true
 
 ## How confirmation works
-nevent_send_push, nevent_resend_sms and nevent_submit_whatsapp_template are irreversible: the first call WITHOUT confirmed sends nothing and answers with the audience / template, the content and what would happen; show it to the user. Only after an explicit yes call again with confirmed=true. Nevent re-reads the audience on that call, so the numbers you showed are the ones that apply. These three tools exist only when the server runs with all operations enabled.
+nevent_send_push, nevent_resend_sms and nevent_submit_whatsapp_template are irreversible: the first call WITHOUT confirmed sends nothing and answers with the audience / template, the content and what would happen; show it to the user. Only after an explicit yes call again with confirmed=true. The audience is counted again on the confirmed call and can differ slightly from the one you showed; the text sent is exactly the one in the confirmed call, so repeat it unchanged. These three tools exist only when the server runs with all operations enabled.
 
 ## Costs in short
 - WhatsApp: billed per message by Meta; read what was billed with view=pricing. Sending a template to Meta is free; using it is not

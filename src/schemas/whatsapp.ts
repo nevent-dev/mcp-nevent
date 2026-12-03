@@ -116,7 +116,7 @@ export const ListWhatsAppTemplatesSchema = {
     .min(1)
     .max(4)
     .optional()
-    .describe('Only for view "pricing": break the figures down by these dimensions (default: by category and type).'),
+    .describe('Only for view "pricing": break the figures down by these dimensions (when omitted, Meta applies its own breakdown, usually by category, type, country and tier).'),
   pricing_categories: z
     .array(z.enum(WHATSAPP_PRICING_CATEGORIES))
     .min(1)
@@ -152,7 +152,14 @@ export const WhatsAppButtonSchema = z
   .object({
     type: z.enum(WHATSAPP_BUTTON_TYPES).describe('QUICK_REPLY (a reply the person taps), URL (opens a web page; needs url) or PHONE_NUMBER (starts a call; needs phone_number).'),
     text: z.string().trim().min(1).max(25).describe('Button label, at most 25 characters.'),
-    url: z.string().trim().url().max(2000).optional().describe('Only for type URL: the address (https). A {{variable}} at the end makes it dynamic.'),
+    url: z
+      .string()
+      .trim()
+      .url()
+      .max(2000)
+      .refine((v) => !v.includes('{{'), { message: 'Dynamic URLs ({{variable}}) are set in the Nevent admin panel' })
+      .optional()
+      .describe('Only for type URL: a fixed web address (https). Addresses with a {{variable}} are set in the Nevent admin panel.'),
     phone_number: z.string().trim().regex(/^\+?[0-9 ()-]{6,20}$/, 'Must be a phone number').optional().describe('Only for type PHONE_NUMBER: the number to call, with country code (the business line, not a contact).'),
   })
   .strict();
@@ -203,7 +210,7 @@ export const ManageWhatsAppTemplateSchema = {
     .optional()
     .describe(`Optional footer, up to ${WHATSAPP_FOOTER_MAX} characters ("" removes it on update).`),
   variable_examples: z
-    .record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, 'Variable names are lowercase words'), z.string().max(200))
+    .record(z.string().regex(/^[A-Za-z0-9_]{1,64}$/, 'Variable names are letters, numbers and underscores'), z.string().max(200))
     .optional()
     .describe('Example value for each {{variable}} of the text, e.g. {"name": "Ana"}. Meta reviews them (Nevent fills a generic one when missing). Use made-up values, never a real contact.'),
   buttons: z

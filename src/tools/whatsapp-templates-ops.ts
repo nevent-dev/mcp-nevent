@@ -86,9 +86,13 @@ function existingButtons(template: Record<string, unknown>): Array<Record<string
       ...(b['url'] !== undefined && b['url'] !== null ? { url: b['url'] } : {}),
       ...(b['phoneNumber'] !== undefined && b['phoneNumber'] !== null ? { phoneNumber: b['phoneNumber'] } : {}),
       ...(b['payload'] !== undefined && b['payload'] !== null ? { payload: b['payload'] } : {}),
+      ...(b['exampleCode'] !== undefined && b['exampleCode'] !== null ? { exampleCode: b['exampleCode'] } : {}),
     };
   });
 }
+
+/** Button kinds this connector can write back unchanged; any other kind makes an update that does not resend the buttons unsafe. */
+const CARRIED_BUTTON_TYPES = new Set(['QUICK_REPLY', 'URL', 'PHONE_NUMBER']);
 
 /** Variables of the text that have no example value (Nevent fills a generic one for those, which Meta reviews less kindly). */
 function missingExamples(variables: string[], examples: Record<string, unknown> | undefined): string[] {
@@ -105,6 +109,7 @@ function misplaced(params: Params, action: WhatsAppManageAction): NeventErrorEnv
   const all = ['template_id', 'template_name', 'language', 'category', 'body_text', 'header_text', 'footer_text', 'variable_examples', 'buttons', 'confirmed'];
   for (const name of all) {
     if (params[name] === undefined || only[action].includes(name)) continue;
+    if (name === 'confirmed' && params[name] === false) continue;
     if (name === 'confirmed' && action !== 'delete') {
       return invalidRequest('"confirmed" only applies to action "delete" here; submitting to Meta is nevent_submit_whatsapp_template.', 'param_not_applicable', name);
     }
@@ -124,8 +129,12 @@ function templatePreview(template: Record<string, unknown>): Record<string, unkn
     language: template['language'],
     category: template['category'],
     status: template['status'],
+    ...(typeof template['headerText'] === 'string' && template['headerText'] !== '' ? { header: template['headerText'] } : {}),
     text: template['bodyText'],
-    buttons: asArray(template['buttons']).length,
+    ...(typeof template['footerText'] === 'string' && template['footerText'] !== '' ? { footer: template['footerText'] } : {}),
+    ...(asArray(template['buttons']).length > 0
+      ? { buttons: asArray(template['buttons']).slice(0, 10).map((b) => `${String(asRecord(b)['type'])}: ${String(asRecord(b)['text'] ?? '')}${asRecord(b)['url'] ? ` -> ${String(asRecord(b)['url'])}` : ''}`) }
+      : {}),
   };
 }
 
@@ -271,6 +280,17 @@ async function updateTemplate(api: WriteApi, id: string, params: Params, existin
     return err(invalidRequest(`This template has a ${String(headerFormat)} header (needs an upload): edit it in the Nevent admin panel.`, 'template_header_not_supported', 'template_id'));
   }
 
+  const unsupported = asArray(existing['buttons']).map((b) => String(asRecord(b)['type'])).filter((t) => !CARRIED_BUTTON_TYPES.has(t));
+  if (p.buttons === undefined && unsupported.length > 0) {
+    return err(
+      invalidRequest(
+        `This template has ${[...new Set(unsupported)].join(', ')} button(s) that cannot be written back from here, so editing it would lose them. Edit it in the Nevent admin panel, or send the full list of buttons (QUICK_REPLY, URL, PHONE_NUMBER) to replace them.`,
+        'template_buttons_not_supported',
+        'template_id'
+      )
+    );
+  }
+
   // The endpoint REPLACES body, header, footer and buttons: whatever the caller did not send is carried over.
   const bodyText = p.body_text ?? (typeof existing['bodyText'] === 'string' ? existing['bodyText'] : undefined);
   if (bodyText === undefined) return err(invalidRequest('The template has no text yet: send body_text.', 'body_text_required', 'body_text'));
@@ -279,7 +299,7 @@ async function updateTemplate(api: WriteApi, id: string, params: Params, existin
   const headerText = p.header_text ?? currentHeader;
   const footerText = p.footer_text ?? currentFooter;
   const buttons = p.buttons !== undefined ? toApiButtons(p.buttons) : existingButtons(existing);
-  const examples = p.variable_examples ?? (asRecord(existing['variableExamples']) as Record<string, unknown>);
+  const examples: Record<string, unknown> = { ...asRecord(existing['variableExamples']), ...(p.variable_examples ?? {}) };
   const body: Record<string, unknown> = {
     templateType: 'STANDARD',
     bodyText,

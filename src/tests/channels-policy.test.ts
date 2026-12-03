@@ -131,6 +131,8 @@ describe('input validation (before any backend call)', () => {
       ['nevent_manage_whatsapp_template', { action: 'update', template_id: '../x', body_text: 'x' }],
       ['nevent_manage_whatsapp_template', { action: 'update', template_id: 't', buttons: [{ type: 'COPY_CODE', text: 'c' }] }],
       ['nevent_manage_whatsapp_template', { action: 'update', template_id: 't', buttons: [{ type: 'URL', text: 'x'.repeat(26), url: 'https://e.es' }] }],
+      ['nevent_manage_whatsapp_template', { action: 'update', template_id: 't', buttons: [{ type: 'URL', text: 'Ver', url: 'https://example.com/{{code}}' }] }],
+      ['nevent_manage_whatsapp_template', { action: 'update', template_id: 't', variable_examples: { 'bad key!': 'x' } }],
       ['nevent_manage_whatsapp_template', { action: 'purge', template_id: 't' }],
       ['nevent_submit_whatsapp_template', { template_id: 'a b' }],
       ['nevent_list_whatsapp_templates', { view: 'pricing', start_date: '01/11/2026', end_date: '2026-11-30' }],
@@ -150,6 +152,11 @@ describe('input validation (before any backend call)', () => {
     for (const [name, args] of bad) {
       expect((await client.callTool({ name, arguments: args })).isError, `${name} ${JSON.stringify(args)}`).toBe(true);
     }
+  });
+
+  it('accepts example keys in any case, as nev-api does', async () => {
+    const r = await client.callTool({ name: 'nevent_manage_whatsapp_template', arguments: { action: 'update', template_id: 't', variable_examples: { firstName: 'Ana', '1': 'x' } } });
+    expect(JSON.stringify(r.content)).not.toMatch(/Invalid arguments|Variable names/);
   });
 
   it('accepts the documented fixed push destinations and an event line-up', async () => {

@@ -127,7 +127,7 @@ export function registerWhatsAppTemplateReadTools(server: McpServer, dataClient:
             if (Number.isNaN(start) || Number.isNaN(end) || end < start) {
               return err(invalidRequest('end_date must be a real date on or after start_date.', 'invalid_period', 'end_date'));
             }
-            if ((end - start) * 1000 > WHATSAPP_PRICING_MAX_DAYS * DAY_MS) {
+            if (Math.round((Date.parse(params.end_date) - Date.parse(params.start_date)) / DAY_MS) > WHATSAPP_PRICING_MAX_DAYS) {
               return err(invalidRequest(`The period is at most ${WHATSAPP_PRICING_MAX_DAYS} days.`, 'period_too_long', 'end_date'));
             }
             const query: ReadParams = {

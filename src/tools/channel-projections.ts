@@ -10,6 +10,7 @@
  */
 
 import { asRecord, asArray, pick, clip, capList } from './read-support.js';
+import { maskPiiInString } from '../pii-mask.js';
 
 // ---------------------------------------------------------------------------
 // WhatsApp templates
@@ -65,7 +66,12 @@ export function projectTemplateDetail(raw: unknown): Record<string, unknown> {
     if (record[key] !== undefined) out[key] = clip(record[key], 300);
   }
   const examples = record['variableExamples'];
-  if (examples !== null && typeof examples === 'object') out['variableExamples'] = examples;
+  if (examples !== null && typeof examples === 'object') {
+    // Made-up values are expected, but a template written by someone else may carry a real name or phone.
+    out['variableExamples'] = Object.fromEntries(
+      Object.entries(examples as Record<string, unknown>).map(([k, v]) => [k, typeof v === 'string' ? maskPiiInString(clip(v, 200) as string) : v])
+    );
+  }
   const buttons = asArray(record['buttons']);
   if (buttons.length > 0) out['buttons'] = buttons.slice(0, TEMPLATE_BUTTONS_MAX).map(projectButton);
   const carousel = asRecord(record['carousel']);
