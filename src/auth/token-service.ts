@@ -192,7 +192,8 @@ export class TokenService {
    *
    * @param token - The raw JWT string from the `Authorization: Bearer` header.
    * @returns Decoded `AccessTokenClaims`.
-   * @throws `JsonWebTokenError` or `TokenExpiredError` if the token is invalid.
+   * @throws `JsonWebTokenError` (incl. `TokenExpiredError`) if the token is invalid,
+   *   expired or is not an access token.
    */
   verifyAccessToken(token: string): AccessTokenClaims {
     const decoded = jwt.verify(token, this.secret, {
@@ -200,7 +201,7 @@ export class TokenService {
     }) as AccessTokenClaims;
 
     if (decoded.type !== 'access_token') {
-      throw new Error('Invalid token type — expected access_token');
+      throw new jwt.JsonWebTokenError('invalid token type — expected access_token');
     }
 
     return decoded;

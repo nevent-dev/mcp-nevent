@@ -26,6 +26,7 @@ Behavior changes to know before deploying:
 - Every tool now declares an explicit `idempotentHint` and a top-level `title` (`annotations.title` is kept); `serverInfo` carries `title`, `websiteUrl` and icons.
 
 ### Fixed
+- An expired, malformed, wrongly signed or wrong-type access token on `POST /` (and `GET`/`DELETE /`) returned HTTP `500`; it now returns `401` with `WWW-Authenticate: Bearer error="invalid_token", ... resource_metadata=...` so clients refresh the token. Genuine server errors stay `500`.
 - `getToolCount`, `/health`, the manifest and the discovery documents reported 63 tools; 64 are registered. Both now share one registration path and a test pins them together. `serverInfo.version` is the package version (was `1.0.0`); server instructions list the 10 short URL tools, `nevent_quote_campaign`, campaign metrics/recipients and the media library.
 
 ### Added
