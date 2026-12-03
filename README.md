@@ -7,7 +7,7 @@
 [![Help Center](https://img.shields.io/badge/docs-help.nevent.ai-8B5CF6)](https://help.nevent.ai/en/nevent-ai/)
 [![smithery badge](https://smithery.ai/badge/samuel-fraga/nevent-mcp)](https://smithery.ai/servers/samuel-fraga/nevent-mcp)
 
-Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 85 tools across 14 groups (analytics, segmentation, campaigns and campaign actions, templates, deliverability, paid media, short URLs, media library, events and sales, event actions, contacts and audience, audience changes, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
+Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 86 tools across 14 groups (analytics, segmentation, campaigns and campaign actions, templates, deliverability, paid media, short URLs, media library, events and sales, event actions, contacts and audience, audience changes, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
 
 📚 **Full documentation:** **<https://help.nevent.ai/en/nevent-ai/>**
 
@@ -117,7 +117,7 @@ Add to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claud
 | Overview, transports and architecture | <https://help.nevent.ai/en/nevent-ai/developers/> |
 | Local installation and env vars | <https://help.nevent.ai/en/nevent-ai/developers/local-installation/> |
 | Multi-tenant model | <https://help.nevent.ai/en/nevent-ai/developers/multi-tenant/> |
-| Reference of all 85 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
+| Reference of all 86 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
 | Troubleshooting and error codes | <https://help.nevent.ai/en/nevent-ai/developers/troubleshooting/> |
 
 ---
@@ -216,7 +216,8 @@ Authorization: Bearer <the promoter's nev-api JWT>
   `nevent_manage_segment`, `nevent_create_coupons`,
   `nevent_update_event_assistant_content`) is in that list: only their read
   companions (`nevent_list_coupons`, `nevent_segment_analysis`,
-  `nevent_import_status`) are exposed. `SERVICE` sessions never get writes.
+  `nevent_import_status`) are exposed. `nevent_export_coupons` (spreadsheet with a
+  signed download URL) is READ but denied here and to read-only OAuth clients. `SERVICE` sessions never get writes.
   `upload_image`, `delete_image`, `reset_tenant`, `switch_tenant` and
   `list_tenants` are never exposed, and an unclassified tool is denied. The
   policy is fixed per session at `initialize`. Writes are **not safe to enable

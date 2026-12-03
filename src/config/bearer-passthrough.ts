@@ -65,11 +65,15 @@ import type { OperationMode } from './operation-mode.js';
  *   tenant is resolved server-side from the caller's JWT; a bearer-passthrough
  *   client must never be able to discover or switch to a tenant other than
  *   the one its own token grants.
+ * - `nevent_export_coupons` — spreadsheet export with a signed download URL;
+ *   the normal listing (`nevent_list_coupons`) stays exposed.
  */
 export const EXCLUDED_TOOLS_BEARER_PASSTHROUGH: ReadonlySet<string> = new Set([
   'nevent_list_tenants',
   'nevent_switch_tenant',
   'nevent_reset_tenant',
+  // Builds an XLSX in S3 and returns a signed URL: not for the support bot (decision 2026-12-03).
+  'nevent_export_coupons',
 ]);
 
 /**

@@ -143,7 +143,7 @@ describe('nevent_update_contact', () => {
         user_id: USER_ID,
         personal_data: { name: 'Ana' },
         custom_fields: [{ property_definition_id: 'p', value: 'x' }],
-        communication_preferences: { push: true },
+        communication_preferences: { push: false },
         confirmed: true,
       })
     );

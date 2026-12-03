@@ -34,10 +34,13 @@ const PHASE2: Readonly<Record<string, readonly [OperationType, boolean, boolean]
   nevent_manage_segment: ['WRITE', false, false],
   nevent_create_coupons: ['WRITE', false, true],
   nevent_list_coupons: ['READ', false, false],
+  nevent_export_coupons: ['READ', false, false],
   nevent_segment_analysis: ['READ', false, false],
   nevent_import_status: ['READ', false, false],
 };
-const READS = Object.entries(PHASE2).filter(([, v]) => v[0] === 'READ').map(([k]) => k);
+/** Tools no restricted session (support bot, read-only OAuth client) gets even though they are READ (decision 2026-12-03). */
+const RESTRICTED_READS = ['nevent_export_coupons'];
+const READS = Object.entries(PHASE2).filter(([k, v]) => v[0] === 'READ' && !RESTRICTED_READS.includes(k)).map(([k]) => k);
 const WRITES = Object.entries(PHASE2).filter(([, v]) => v[0] !== 'READ').map(([k]) => k);
 
 let client: Client;
@@ -122,6 +125,8 @@ describe('confirmation in the schema', () => {
       ['nevent_campaign_action', { campaign_id: 'a/b', action: 'pause' }],
       ['nevent_campaign_action', { campaign_id: 'c1', action: 'enable' }],
       ['nevent_update_contact', { user_id: USER_ID, communication_preferences: { sms: true } }],
+      ['nevent_update_contact', { user_id: USER_ID, communication_preferences: { email: true } }],
+      ['nevent_update_contact', { user_id: USER_ID, communication_preferences: { push: true } }],
       ['nevent_update_contact', { user_id: USER_ID, communication_preferences: { whatsapp: true } }],
       ['nevent_update_contact', { user_id: USER_ID, personal_data: { email: 'x@example.com' } }],
       ['nevent_create_coupons', { event_id: EVENT_ID, quantity: 101, discount_type: 'percentage', discount_value: 5, uses_limit: 1 }],
@@ -153,6 +158,14 @@ describe('who can see the tools', () => {
       expect(isToolAllowedForSession(name, { principalType: 'SERVICE' }, 'human'), name).toBe(false);
     }
     for (const name of READS) expect(isToolAllowedForSession(name, { principalType: 'SERVICE' }, 'off')).toBe(true);
+  });
+
+  it('the restricted READ tools are hidden from the support bot and read-only clients', () => {
+    for (const name of RESTRICTED_READS) {
+      expect(isToolAllowedInBearerPassthrough(name), name).toBe(false);
+      expect(isToolAllowedForSession(name, { principalType: 'HUMAN' }, 'off'), name).toBe(false);
+      expect(isToolAllowedForReadOnlyClient(name), name).toBe(false);
+    }
   });
 
   it('read-only OAuth clients (fail-closed) get only the READ ones', () => {

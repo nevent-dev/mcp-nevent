@@ -38,14 +38,14 @@ Mejoras a tools existentes:
 
 ## Fase 2 — Acciones (escritura)
 
-> **Estado: implementada** (PR `feat/mcp-coverage-phase2-actions`, 73 → 85 tools). Ver la columna «Resultado» y las adaptaciones debajo de la tabla.
+> **Estado: implementada** (PR `feat/mcp-coverage-phase2-actions`, 73 → 86 tools). Ver la columna «Resultado» y las adaptaciones debajo de la tabla.
 
 | Tool propuesta | Endpoints | Notas | Resultado |
 |---|---|---|---|
 | `nevent_campaign_action` (`action`: pause, cancel, reschedule, clone, stop) | `/campaigns/{id}/actions/*` | cancel/stop destructivas | ✅ DELETE; `confirmed` en cancel, stop y reschedule (reprogramar un pausado lo reanuda). `enable` no se expone |
 | `nevent_manage_labels` (`action`: create, assign, unassign) | `/labels`, `/labels/assign/{entityId}` | | ✅ WRITE; items `events, users, campaigns, segments, templates, merch, subscribers` |
-| `nevent_update_contact` | `PATCH /users/{id}/admin/personal-data`, `PUT …/admin/custom-fields`, `PUT …/admin/communication-preferences` | 🆕 2026-10-26; consentimientos = datos personales | ✅ WRITE; las rutas llevan `/admin/` (el doc no lo decía); `confirmed` en consentimientos y al vaciar un valor; SMS/WhatsApp solo se pueden desactivar |
-| `nevent_create_coupons` / `nevent_list_coupons` | `{id}/coupons`, `/coupons/bulk`, `/coupons/paginated`, `/coupons/export` | list es READ, tool aparte | ✅ create WRITE, list READ (list + enlace de export) |
+| `nevent_update_contact` | `PATCH /users/{id}/admin/personal-data`, `PUT …/admin/custom-fields`, `PUT …/admin/communication-preferences` | 🆕 2026-10-26; consentimientos = datos personales | ✅ WRITE; las rutas llevan `/admin/` (el doc no lo decía); `confirmed` en consentimientos y al vaciar un valor; **los 4 canales (email, push, SMS, WhatsApp) solo se pueden desactivar** (decisión 2026-12-03: el MCP nunca concede ni reactiva consentimiento) |
+| `nevent_create_coupons` / `nevent_list_coupons` | `{id}/coupons`, `/coupons/bulk`, `/coupons/paginated`, `/coupons/export` | list es READ, tool aparte | ✅ create WRITE, list READ; el export es una tool aparte, `nevent_export_coupons` (READ, excluida de bearer-passthrough y de clientes read-only por decisión 2026-12-03: genera un XLSX en S3 y entrega URL firmada) |
 | `nevent_invite_attendees` | `POST /{id}/attendants/invite` | envía comunicaciones reales | ✅ DELETE; `confirmed` literal, `notify_invitees` sin default, hasta 25 por llamada con resultado por persona |
 | `nevent_ticket_support` (`action`: resend, assign) | `/tickets/{id}/resend`, `/tickets/{id}/assign/change` | | ✅ DELETE; `/tickets/{id}/assign` es la ruta del fan (exige ser el dueño): el admin usa `/assign/change` |
 | `nevent_event_lifecycle` (`action`: clone, publish, hide, unhide, set_state) | `/events/{id}/clone`, `/publish`, `/hide`, `/state/{state}` | publish/hide visibles al público | ✅ DELETE; `confirmed` en todas. **`draft` descartada** (`POST /events/draft` crea un evento desde cero con un `NewEvent` completo, no es una transición). `set_state` solo ACTIVE/PAUSED y nunca sobre un DRAFT. El clon se crea ACTIVO, no borrador |

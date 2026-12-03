@@ -58,7 +58,7 @@ Users speak in the names of the admin panel (Spanish or English). Map them like 
 | Importar contactos (Audiencia > Importar) | carga de fans, subir CSV, filas rechazadas | nevent_import_status — topic audience |
 | Pausar / cancelar / reprogramar / duplicar / detener campaña | acciones de un envío | nevent_campaign_action — topic actions |
 | Publicar / ocultar evento, pausar ventas, duplicar evento | evento visible, ventas abiertas | nevent_event_lifecycle — topic actions |
-| Cupones / códigos de descuento | códigos promo, promocionales | nevent_create_coupons, nevent_list_coupons — topic actions |
+| Cupones / códigos de descuento | códigos promo, promocionales | nevent_create_coupons, nevent_list_coupons, nevent_export_coupons — topic actions |
 | Invitaciones / entradas de cortesía | lista de invitados, invitar asistentes | nevent_invite_attendees — topic actions |
 | Reenviar entrada / cambiar titular | atención al cliente, reasignar ticket | nevent_ticket_support — topic actions |
 | FAQ del evento / asistente del evento | preguntas frecuentes, normas de acceso, edad mínima | nevent_update_event_assistant_content — topic actions |
@@ -135,7 +135,7 @@ nevent_get_event(event_id, view=tickets) for the ticket_type_id → ask the user
 nevent_list_sales(search=<email>) → nevent_list_sales(purchase_id) for the ticket id → nevent_ticket_support(action=resend, ticket_id, confirmed=true); to move it to another person: action=assign with email.
 
 ## 20. "Create discount codes"
-nevent_list_events → nevent_create_coupons(event_id, discount_type, discount_value, quantity | code, uses_limit) → nevent_list_coupons(event_id) to check, view=export for the spreadsheet link.
+nevent_list_events → nevent_create_coupons(event_id, discount_type, discount_value, quantity | code, uses_limit) → nevent_list_coupons(event_id) to check; the spreadsheet link is nevent_export_coupons(event_id), which the support assistant and read-only connections do not have (tell the user: the export is only available to administrators from the admin panel, or with Claude/ChatGPT connected with their own account).
 
 ## 21. "Tag a contact, fix their data or unsubscribe them"
 nevent_search_contacts(query) → nevent_list_labels → nevent_manage_labels(action=assign, label_id, entity_type=users, entity_id) / nevent_update_contact(user_id, personal_data | custom_fields | communication_preferences, confirmed=true for consents).
@@ -440,7 +440,7 @@ const HELP_AUDIENCE = `
 
 ## Tools that change data (Admin or Owner role)
 - nevent_manage_labels(action=create|assign|unassign, value | label_id + entity_type + entity_id) — one item per call; entity_type is events, users, campaigns, segments, templates, merch or subscribers
-- nevent_update_contact(user_id, personal_data?, custom_fields?, communication_preferences?, confirmed?) — edits ONE contact. Consents (email, push enable/disable; sms and whatsapp can only be disabled) and clearing a value need confirmed=true after the user agreed. The e-mail cannot be edited
+- nevent_update_contact(user_id, personal_data?, custom_fields?, communication_preferences?, confirmed?) — edits ONE contact. Consents (email, push, sms and whatsapp can only be DISABLED; this connector never grants or re-enables consent, the fan does that themselves) and clearing a value need confirmed=true after the user agreed. The e-mail cannot be edited
 - nevent_manage_segment(action=clone|refresh, segment_id, name?, label?, description?) — clone makes a copy (name required); refresh recalculates the segment's data (heavy: once, then wait)
 
 ## Reading nevent_audience_reach
@@ -467,7 +467,8 @@ All of them need the Admin or Owner role in the organization (nev-api enforces i
 - nevent_event_lifecycle(event_id, action) — publish (DRAFT to live, no unpublish), hide / unhide (public listings), set_state (state=PAUSED stops sales, ACTIVE resumes; not for DRAFT), clone (the copy is created LIVE and on sale, not a draft). There is no draft creation here and event content is edited in the admin
 - nevent_update_event_assistant_content(event_id, min_age?, access_rules?, faqs?) — what the support assistant tells attendees. faqs REPLACES the whole list: read the current ones with nevent_get_event (view details), send the full final list
 - nevent_create_coupons(event_id, discount_type, discount_value, code | quantity, uses_limit?, restricted_*) — percentage 0-100 or fixed in WHOLE euros; code = one coupon, quantity (1-100) = generated codes (bulk needs uses_limit >= 1). 100 percent means free tickets A high-risk coupon (100 percent, a fixed discount covering a whole ticket price, unlimited uses on a single coupon, more than 1000 uses in bulk) needs confirmed=true after the user agreed; the first call without it creates nothing.
-- nevent_list_coupons(event_id, view=list|export) — read the coupons, or get a temporary spreadsheet link
+- nevent_list_coupons(event_id, page?, page_size?, sort_by?, sort_dir?) — read the coupons
+- nevent_export_coupons(event_id) — temporary spreadsheet link of all the coupons. Not offered to the support assistant nor to read-only connections
 - nevent_invite_attendees(event_id, ticket_type_id, invitees[], notify_invitees, confirmed=true) — complimentary tickets; up to 25 people, processed one by one with a per-person result; notify_invitees decides whether they are e-mailed now Someone who already has a ticket is skipped unless allow_duplicates=true (nev-api would otherwise issue another ticket); on a partial result retry only the failed / not_attempted ones.
 - nevent_ticket_support(action=resend|assign, ticket_id, email?, confirmed=true) — resend goes to the current owner at the address the ticket has; assign moves the ticket to the new email
 

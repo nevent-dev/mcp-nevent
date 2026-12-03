@@ -320,15 +320,16 @@ describe('nevent_list_coupons (READ)', () => {
   it('export returns the temporary link and an instruction, never the file', async () => {
     const { impl } = routedFetch({ [`GET ${API}/events/${EVENT_ID}/coupons/export`]: { url: 'https://s3.example/coupons.xlsx?sig=1' } });
     const { server } = setupOps(impl);
-    const out = parse(await server.invoke('nevent_list_coupons', { event_id: EVENT_ID, view: 'export' })) as Json;
+    const out = parse(await server.invoke('nevent_export_coupons', { event_id: EVENT_ID })) as Json;
     expect(out.download_url).toBe('https://s3.example/coupons.xlsx?sig=1');
     expect(out.note).toContain('do not try to fetch');
   });
 
-  it('refuses list-only params on export', async () => {
-    const { impl } = routedFetch({});
+  it('the listing never calls the export endpoint', async () => {
+    const { impl, calls } = routedFetch({ [`GET ${API}/events/${EVENT_ID}/coupons/paginated`]: { content: [], totalElements: 0, totalPages: 0, number: 0 } });
     const { server } = setupOps(impl);
-    expect(errorOf(await server.invoke('nevent_list_coupons', { event_id: EVENT_ID, view: 'export', page: 1 })).code).toBe('param_not_applicable');
+    await server.invoke('nevent_list_coupons', { event_id: EVENT_ID, view: 'export' });
+    expect(calls.map((c) => c.url.pathname)).toEqual([`/events/${EVENT_ID}/coupons/paginated`]);
   });
 });
 

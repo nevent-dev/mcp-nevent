@@ -141,9 +141,10 @@ export const TOOL_OPERATIONS: Readonly<Record<string, OperationType>> = Object.f
   nevent_manage_segment: 'WRITE',
   // nevent_create_coupons: discount codes (public once shared); creates records only.
   nevent_create_coupons: 'WRITE',
-  // Read-only companions: coupon list/export link, segment overlap/usage (POST /segments/compare computes and saves nothing),
+  // Read-only companions: coupon list, coupon export link (hidden from bearer-passthrough and read-only OAuth clients), segment overlap/usage (POST /segments/compare computes and saves nothing),
   // import history/status (no contact data, no file links).
   nevent_list_coupons: 'READ',
+  nevent_export_coupons: 'READ',
   nevent_segment_analysis: 'READ',
   nevent_import_status: 'READ',
 

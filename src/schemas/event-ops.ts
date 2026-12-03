@@ -4,7 +4,7 @@
  *  1. nevent_event_lifecycle                — nev-api /events/{id}/clone|publish|hide|state/{state}
  *  2. nevent_update_event_assistant_content — nev-api PUT /events/{id}/assistant-content
  *  3. nevent_create_coupons                 — nev-api POST /events/{id}/coupons[/bulk]
- *  4. nevent_list_coupons                   — nev-api GET /events/{id}/coupons/paginated|export (READ)
+ *  4. nevent_list_coupons / nevent_export_coupons — nev-api GET /events/{id}/coupons/paginated | /export (READ; export hidden from bearer-passthrough and read-only clients)
  *  5. nevent_invite_attendees               — nev-api POST /events/{id}/attendants/invite
  *  6. nevent_ticket_support                 — nev-api POST /tickets/{id}/resend, POST /tickets/{id}/assign/change
  *
@@ -194,9 +194,6 @@ export const CreateCouponsSchema = {
 // nevent_list_coupons
 // ---------------------------------------------------------------------------
 
-export const LIST_COUPONS_VIEWS = ['list', 'export'] as const;
-export type ListCouponsView = (typeof LIST_COUPONS_VIEWS)[number];
-
 /** Sort fields the tool allows (nev-api passes the value to the database sort). */
 export const COUPON_SORT_FIELDS = ['createdAt', 'currentUses', 'code', 'name', 'usesLimit'] as const;
 export const LIST_COUPONS_DEFAULT_SIZE = 25;
@@ -208,23 +205,28 @@ export const LIST_COUPONS_MAX_SIZE = 100;
 export const ListCouponsSchema = {
   event_id: eventId,
 
-  view: z
-    .enum(LIST_COUPONS_VIEWS)
-    .optional()
-    .describe(
-      'list (default): the coupons of the event with code, discount, uses and limit, one page at a time. ' +
-      'export: builds the spreadsheet of all the coupons and returns a temporary download link (open it in a browser; it is not read here).'
-    ),
-  page: z.number().int().min(0).max(1000).optional().describe('Only for list: page number, from 0.'),
+  page: z.number().int().min(0).max(1000).optional().describe('Page number, from 0.'),
   page_size: z
     .number()
     .int()
     .min(1)
     .max(LIST_COUPONS_MAX_SIZE)
     .optional()
-    .describe(`Only for list: coupons per page (default ${LIST_COUPONS_DEFAULT_SIZE}, max ${LIST_COUPONS_MAX_SIZE}).`),
-  sort_by: z.enum(COUPON_SORT_FIELDS).optional().describe('Only for list: sort field (default createdAt).'),
-  sort_dir: z.enum(['asc', 'desc']).optional().describe('Only for list: sort direction (default desc).'),
+    .describe(`Coupons per page (default ${LIST_COUPONS_DEFAULT_SIZE}, max ${LIST_COUPONS_MAX_SIZE}).`),
+  sort_by: z.enum(COUPON_SORT_FIELDS).optional().describe('Sort field (default createdAt).'),
+  sort_dir: z.enum(['asc', 'desc']).optional().describe('Sort direction (default desc).'),
+};
+
+// ---------------------------------------------------------------------------
+// nevent_export_coupons
+// ---------------------------------------------------------------------------
+
+/**
+ * Input schema for `nevent_export_coupons`. Its own tool (not a view of `nevent_list_coupons`) so that the
+ * session tool filters can hide it from the support bot and from read-only OAuth clients (decision 2026-12-03).
+ */
+export const ExportCouponsSchema = {
+  event_id: eventId,
 };
 
 // ---------------------------------------------------------------------------

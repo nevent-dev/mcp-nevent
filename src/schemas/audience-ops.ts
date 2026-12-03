@@ -122,11 +122,14 @@ export const CustomFieldValueSchema = z
 
 export const CUSTOM_FIELDS_MAX_PER_CALL = 20;
 
-/** Consent channels an admin can change. SMS and WhatsApp can only be switched OFF (nev-api rule). */
+/**
+ * Consent channels an admin can change. Every channel can only be switched OFF (disable-only, product decision 2026-12-03):
+ * the MCP never grants or re-enables marketing consent, the fan does it themselves. SMS and WhatsApp are also disable-only in nev-api.
+ */
 export const CommunicationPreferencesSchema = z
   .object({
-    email: z.boolean().optional().describe('Marketing e-mail consent. true re-enables, false disables.'),
-    push: z.boolean().optional().describe('Push notification consent. true re-enables, false disables.'),
+    email: z.literal(false).optional().describe('Marketing e-mail consent. Only false (disable) is allowed: re-enabling is done by the contact themselves.'),
+    push: z.literal(false).optional().describe('Push notification consent. Only false (disable) is allowed: re-enabling is done by the contact themselves.'),
     sms: z.literal(false).optional().describe('SMS consent. Only false (disable) is allowed: re-enabling needs the contact\'s own action.'),
     whatsapp: z.literal(false).optional().describe('WhatsApp opt-in. Only false (disable) is allowed: re-enabling needs the contact\'s own consent.'),
   })
