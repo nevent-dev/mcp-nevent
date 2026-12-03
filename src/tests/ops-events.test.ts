@@ -238,22 +238,42 @@ describe('nevent_create_coupons: high-risk coupons need confirmed=true', () => {
     await expectPreview({ code: undefined, quantity: 3, uses_limit: 1001 }, {}, /1001 times/);
   });
 
-  it('fixed discount covering the most expensive ticket (prices are in cents): previews', async () => {
+  it('fixed discount reaching the CHEAPEST priced ticket type (prices are in cents): previews', async () => {
     await expectPreview(
-      { discount_type: 'fixed', discount_value: 50 },
-      { [typesUrl]: [{ id: 'a', regularPrice: 3000 }, { id: 'b', regularPrice: 5000 }, { id: 'old', regularPrice: 99999, deletedAt: '2026-01-01T00:00:00' }] },
-      /50 euros is at least the price of the most expensive ticket \(50 euros\)/
+      { discount_type: 'fixed', discount_value: 30 },
+      { [typesUrl]: [{ id: 'a', regularPrice: 3000 }, { id: 'b', regularPrice: 5000 }, { id: 'old', regularPrice: 100, deletedAt: '2026-01-01T00:00:00' }] },
+      /30 euros covers the full price of a ticket \(the cheapest ticket type it applies to costs 30 euros\)/
     );
   });
 
-  it('fixed discount below the price needs no confirmation', async () => {
+  it('a fixed discount between the cheapest and the dearest ticket still needs confirmation (it frees the cheap one)', async () => {
+    await expectPreview(
+      { discount_type: 'fixed', discount_value: 40 },
+      { [typesUrl]: [{ id: 'a', regularPrice: 3000 }, { id: 'b', regularPrice: 5000 }] },
+      /covers the full price of a ticket/
+    );
+  });
+
+  it('free types (price 0) and switched-off types are ignored when looking for the cheapest price', async () => {
+    const { impl, calls } = routedFetch({
+      [codesUrl]: { content: [], totalPages: 1 },
+      [typesUrl]: [{ id: 'free', regularPrice: 0 }, { id: 'off', regularPrice: 500, active: false }, { id: 'a', regularPrice: 3000 }, { id: 'b', regularPrice: 5000 }],
+      [`POST ${API}/events/${EVENT_ID}/coupons`]: { ...coupon, discountType: 'fixed', discountValue: 29 },
+    });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_create_coupons', { ...base, discount_type: 'fixed', discount_value: 29 })) as Json;
+    expect(out.done).toBe(true);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('fixed discount below the cheapest price needs no confirmation', async () => {
     const { impl, calls } = routedFetch({
       [codesUrl]: { content: [], totalPages: 1 },
       [typesUrl]: [{ id: 'a', regularPrice: 3000 }, { id: 'b', regularPrice: 5000 }],
-      [`POST ${API}/events/${EVENT_ID}/coupons`]: { ...coupon, discountType: 'fixed', discountValue: 49 },
+      [`POST ${API}/events/${EVENT_ID}/coupons`]: { ...coupon, discountType: 'fixed', discountValue: 29 },
     });
     const { server } = setupOps(impl);
-    const out = parse(await server.invoke('nevent_create_coupons', { ...base, discount_type: 'fixed', discount_value: 49 })) as Json;
+    const out = parse(await server.invoke('nevent_create_coupons', { ...base, discount_type: 'fixed', discount_value: 29 })) as Json;
     expect(out.done).toBe(true);
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
