@@ -170,6 +170,8 @@ export class BaseClient {
       params?: Record<string, QueryParamValue>;
       /** Skip the Authorization header (for public endpoints). */
       skipAuth?: boolean;
+      /** Extra request headers (e.g. `Idempotency-Key`). `Authorization` and `Content-Type` cannot be overridden. */
+      headers?: Record<string, string>;
       /**
        * Internal flag — set to `true` on the retry after a successful token
        * refresh to prevent infinite 401 loops.
@@ -181,6 +183,7 @@ export class BaseClient {
     const url = this.buildUrl(path, options.params);
 
     const headers: Record<string, string> = {
+      ...(options.headers ?? {}),
       'Content-Type': 'application/json',
     };
 
@@ -416,14 +419,15 @@ export class BaseClient {
         });
 
       case 429: {
-        const retryAfter =
-          typeof body === 'object' && body !== null && 'retryAfter' in body
-            ? (body as { retryAfter: unknown }).retryAfter
-            : undefined;
+        // Most endpoints answer `retryAfter`; the push broadcast guard answers `retryAfterSeconds` and `blocker`.
+        const retrySource = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+        const retryAfter = retrySource['retryAfter'] ?? retrySource['retryAfterSeconds'];
+        const blocker = typeof retrySource['blocker'] === 'string' ? retrySource['blocker'] : undefined;
         const retryMsg = retryAfter ? ` Retry after ${retryAfter} seconds.` : '';
+        const blockerMsg = blocker ? ` Blocked by: ${blocker}.` : '';
         return new NeventApiError({
           type: 'rate_limit_error',
-          message: `Rate limit exceeded for ${path}.${retryMsg} Reduce request frequency and try again.`,
+          message: `Rate limit exceeded for ${path}.${retryMsg}${blockerMsg} Reduce request frequency and try again.`,
           code: apiCode ?? 'rate_limit_exceeded',
           param: retryAfter !== undefined ? String(retryAfter) : undefined,
         });
