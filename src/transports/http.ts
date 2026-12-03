@@ -103,14 +103,12 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import { createNeventServer, getToolCount } from '../server.js';
+import { PKG_VERSION } from '../version.js';
 import {
   OAUTH_WRITES_PER_HOUR_ENV,
   WriteRateLimiter,
@@ -180,17 +178,7 @@ export const DISCOVERY_METHODS = new Set([
 // lifetime. Never re-read on each request.
 // ---------------------------------------------------------------------------
 
-/**
- * Semantic version string read from package.json at startup.
- * Used in /health and /.well-known/mcp-manifest.json responses so that
- * deployed containers always report their actual version rather than the
- * hardcoded string that was present before NEV-1661.
- */
-export const PKG_VERSION: string = (() => {
-  const pkgPath = join(dirname(fileURLToPath(import.meta.url)), '../../package.json');
-  const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { version: string };
-  return pkg.version;
-})();
+export { PKG_VERSION };
 
 // ---------------------------------------------------------------------------
 // OpenAI Apps domain verification

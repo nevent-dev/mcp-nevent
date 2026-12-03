@@ -1,7 +1,7 @@
 /**
  * Short URL API client targeting nev-api (`/admin/short-url/...`).
  *
- * Provides strongly-typed methods for all 9 short URL MCP tools (Tier 1 + Tier 2 + Tier 3).
+ * Provides strongly-typed methods for all 10 short URL MCP tools (Tier 1 + Tier 2 + Tier 3).
  * All endpoints require roles ADMIN | OWNER | SUPERADMIN.
  * Tenant is resolved from the JWT — no `tenant_id` query param is sent.
  *

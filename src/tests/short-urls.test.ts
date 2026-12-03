@@ -1,5 +1,5 @@
 /**
- * Unit tests for the 9 short URL MCP tools.
+ * Unit tests for the 10 short URL MCP tools.
  *
  * Covers:
  *  - Happy-path: successful API response → ok() shape (9 tests)
