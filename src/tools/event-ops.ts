@@ -57,6 +57,7 @@ import {
   CreateCouponsSchema,
   InviteAttendeesSchema,
   TicketSupportSchema,
+  COUPON_BULK_USES_CONFIRM_ABOVE,
   type EventLifecycleAction,
 } from '../schemas/event-ops.js';
 import { maskPiiInString } from './logging.js';
@@ -124,6 +125,76 @@ async function couponCodeExists(api: WriteApi, eventId: string, code: string): P
   return { exists: false, complete: false };
 }
 
+/** Without a readable ticket price, a fixed discount of this many whole euros or more needs confirmation. */
+const COUPON_FIXED_CONFIRM_FALLBACK_EUROS = 100;
+
+/**
+ * Highest price (in whole euros) among the event's ticket types (those the coupon is restricted to,
+ * when it is restricted), or `undefined` when it cannot be read. nev-api stores `regularPrice` in
+ * cents and applies a fixed discount as `discountValue * 100` cents capped at the price.
+ */
+async function maxTicketPriceEuros(api: WriteApi, eventId: string, restrictedTypes: readonly string[] | undefined): Promise<number | undefined> {
+  try {
+    const types = asArray(await api.nevApiGet(`/events/${eventId}/tickets/types`));
+    const prices = types
+      .filter((t) => asRecord(t)['deletedAt'] == null && (!restrictedTypes?.length || restrictedTypes.includes(String(asRecord(t)['id']))))
+      .map((t) => asRecord(t)['regularPrice'])
+      .filter((p): p is number => typeof p === 'number' && p > 0);
+    return prices.length > 0 ? Math.max(...prices) / 100 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What makes a coupon high-risk: each reason is plain language for the user. Empty = no consent needed.
+ * A coupon is a public code, so these are the cases where a leaked or guessed code costs real money.
+ */
+async function couponRisks(
+  api: WriteApi,
+  params: {
+    event_id: string;
+    discount_type: 'percentage' | 'fixed';
+    discount_value: number;
+    uses_limit?: number | undefined;
+    restricted_ticket_types?: string[] | undefined;
+  },
+  bulk: boolean
+): Promise<string[]> {
+  const risks: string[] = [];
+  if (params.discount_type === 'percentage' && params.discount_value >= 100) {
+    risks.push('a 100 % discount makes the tickets FREE for anyone who has the code');
+  }
+  if (params.discount_type === 'fixed') {
+    const max = await maxTicketPriceEuros(api, params.event_id, params.restricted_ticket_types);
+    if (max !== undefined) {
+      if (params.discount_value >= max) {
+        risks.push(`a fixed discount of ${params.discount_value} euros is at least the price of the most expensive ticket (${max} euros): those tickets become FREE for anyone who has the code`);
+      }
+    } else if (params.discount_value >= COUPON_FIXED_CONFIRM_FALLBACK_EUROS) {
+      risks.push(`a fixed discount of ${params.discount_value} euros is very large and the ticket prices could not be read to check it is below the price`);
+    }
+  }
+  if (!bulk && (params.uses_limit === undefined || params.uses_limit === 0)) {
+    risks.push('the coupon has UNLIMITED uses: anyone with the code can redeem it any number of times');
+  }
+  if (bulk && (params.uses_limit ?? 0) > COUPON_BULK_USES_CONFIRM_ABOVE) {
+    risks.push(`each coupon can be used ${params.uses_limit} times (more than ${COUPON_BULK_USES_CONFIRM_ABOVE})`);
+  }
+  return risks;
+}
+
+/** Throws nothing: refuse-with-preview for a high-risk coupon that was not confirmed. */
+function couponConfirmation(params: { event_id: string; discount_type: string; discount_value: number; uses_limit?: number | undefined; quantity?: number | undefined }, risks: string[]): NeventErrorEnvelope {
+  return confirmationRequired('confirmed', 'create_coupons', `this creates ${params.quantity ?? 1} coupon(s) with a risk: ${risks.join('; ')}.`, {
+    eventId: params.event_id,
+    discountType: params.discount_type,
+    discountValue: params.discount_value,
+    usesLimit: params.uses_limit ?? 0,
+    ...(params.quantity !== undefined ? { quantity: params.quantity } : {}),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // nevent_invite_attendees
 // ---------------------------------------------------------------------------
@@ -138,10 +209,31 @@ export function maskEmail(email: string): string {
 /** Error codes after which the next invitations would fail the same way: stop instead of retrying. */
 const STOP_ON_CODES = new Set(['forbidden', 'invalid_token', 'rate_limit_exceeded', 'missing_token', 'network_error']);
 
+/** Page size of the attendee search used to find an invitee's existing ticket. */
+const ATTENDEE_LOOKUP_SIZE = 50;
+
+/**
+ * Whether `email` already holds a ticket for the event, read from the event's attendee list
+ * (`GET /events/{id}/attendants?search=`; the search is a case-insensitive SUBSTRING match, so the
+ * rows are compared for an exact address). nev-api's invite endpoint does NOT reject someone who
+ * already has a ticket (`uniqueOwner=false`): it issues another ticket and e-mail.
+ *
+ * @returns `true` / `false`, or `'inconclusive'` when more rows matched than were read and none is exact.
+ * @throws `NeventApiError` when the attendee list cannot be read (permission, network...).
+ */
+async function hasTicketForEvent(api: WriteApi, eventId: string, email: string): Promise<boolean | 'inconclusive'> {
+  const raw = await api.nevApiGet(`/events/${eventId}/attendants`, { page: 0, size: ATTENDEE_LOOKUP_SIZE, search: email });
+  const wanted = email.toLowerCase();
+  const rows = Array.isArray(raw) ? raw : asArray(asRecord(raw)['content']);
+  if (rows.some((row) => String(asRecord(row)['email'] ?? '').toLowerCase() === wanted)) return true;
+  const total = asRecord(raw)['totalElements'];
+  return typeof total === 'number' && total > rows.length ? 'inconclusive' : false;
+}
+
 interface InviteResult {
   index: number;
   email: string;
-  status: 'invited' | 'failed' | 'not_attempted';
+  status: 'invited' | 'failed' | 'not_attempted' | 'skipped_existing';
   error_code?: string;
   error?: string;
 }
@@ -287,7 +379,7 @@ export function registerEventOpsTools(server: McpServer, dataClient: DataClient,
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_create_coupons',
-    'Create discount coupons for ONE event. Pass code to create that single coupon, or quantity (1-100) to create that many with generated unique codes. discount_type percentage (0-100 %) or fixed (WHOLE euros off each ticket); uses_limit = how many times each coupon can be redeemed (bulk: at least 1; single coupon: 0 or omitted = unlimited); optional restriction to ticket types, experiences or complements. Coupons are public discount codes: anyone who has a code can use it, so a 100 % discount is free tickets: do it only when the user asked for exactly that. A single code is checked against the event\'s existing codes first (a duplicate would break checkout). Returns the created coupons with their codes. To read or export coupons use nevent_list_coupons. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: cupones, códigos de descuento, promocionales, códigos promo (Contenido > Experiencias > Cupones).',
+    'Create discount coupons for ONE event. Pass code to create that single coupon, or quantity (1-100) to create that many with generated unique codes. discount_type percentage (0-100 %) or fixed (WHOLE euros off each ticket); uses_limit = how many times each coupon can be redeemed (bulk: at least 1; single coupon: 0 or omitted = unlimited); optional restriction to ticket types, experiences or complements. Coupons are public discount codes: anyone who has a code can use it. A high-risk coupon needs confirmed=true after the user agreed to that exact risk (the first call without it creates nothing and returns what is risky): a 100 % discount, a fixed discount that covers the full price of a ticket (100 euros or more when prices cannot be read), unlimited uses on a single coupon (uses_limit 0 or omitted), or more than 1000 uses per bulk coupon. A single code is checked against the event\'s existing codes first (a duplicate would break checkout). Returns the created coupons with their codes. To read or export coupons use nevent_list_coupons. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: cupones, códigos de descuento, promocionales, códigos promo (Contenido > Experiencias > Cupones).',
     CreateCouponsSchema,
     writeAnnotations('Create coupons', { destructive: false, openWorld: true }),
     async (params) => {
@@ -319,6 +411,8 @@ export function registerEventOpsTools(server: McpServer, dataClient: DataClient,
       const id = params.event_id;
       try {
         if (bulk) {
+          const risks = await couponRisks(api, params, true);
+          if (risks.length > 0 && params.confirmed !== true) return err(couponConfirmation(params, risks));
           const data = asRecord(
             (
               await api.nevApi('POST', `/events/${id}/coupons/bulk`, {
@@ -349,6 +443,8 @@ export function registerEventOpsTools(server: McpServer, dataClient: DataClient,
         if (duplicate.exists) {
           return err(invalidRequest(`The event already has a coupon with code "${code}". Choose another code.`, 'coupon_code_exists', 'code'));
         }
+        const risks = await couponRisks(api, params, false);
+        if (risks.length > 0 && params.confirmed !== true) return err(couponConfirmation(params, risks));
         const created = (
           await api.nevApi('POST', `/events/${id}/coupons`, {
             code,
@@ -377,7 +473,7 @@ export function registerEventOpsTools(server: McpServer, dataClient: DataClient,
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_invite_attendees',
-    'Invite people to ONE event with complimentary tickets: each invitee gets quantity (default 1) tickets of ticket_type_id at no charge, recorded as an invitation (not a sale). notify_invitees true sends each of them a real e-mail with their ticket now; false assigns the tickets silently. Up to 25 people per call, processed one by one: the answer lists each result (invited / failed with the reason / not attempted after a failure that would repeat, such as missing permission or a rate limit), so a partial result is reported honestly and you must not blindly retry the ones already invited. Invitations use up ticket inventory and cannot be undone from this connector; the user must have seen the event, the ticket type, the people and whether they are e-mailed before you set confirmed=true. nev-api refuses someone already invited or attending (409). Get the ticket type id with nevent_get_event (view tickets). The e-mail addresses are personal data: they are not kept in this connector\'s logs and come back masked. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: invitar asistentes, entradas de cortesía, invitaciones, lista de invitados, invitación a evento (Contenido > Experiencias > Asistentes).',
+    'Invite people to ONE event with complimentary tickets: each invitee gets quantity (default 1) tickets of ticket_type_id at no charge, recorded as an invitation (not a sale). notify_invitees true sends each of them a real e-mail with their ticket now; false assigns the tickets silently. Up to 25 people per call, processed one by one: the answer lists each result (invited / failed with the reason / not attempted after a failure that would repeat, such as missing permission or a rate limit), so a partial result is reported honestly and you must not blindly retry the ones already invited. Invitations use up ticket inventory and cannot be undone from this connector; the user must have seen the event, the ticket type, the people and whether they are e-mailed before you set confirmed=true. nev-api does NOT refuse someone who is already invited or attending: inviting the same e-mail again creates ADDITIONAL tickets (and another e-mail when notify_invitees is true). So before inviting, this tool looks each address up in the attendee list of the event and SKIPS (status skipped_existing) anyone who already has a ticket, unless allow_duplicates=true; the lookup can only see the e-mail the attendee list shows. If the result is partial, do NOT retry the whole list: retry only the invitees with status failed or not_attempted. Get the ticket type id with nevent_get_event (view tickets). The e-mail addresses are personal data: they are not kept in this connector\'s logs and come back masked. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: invitar asistentes, entradas de cortesía, invitaciones, lista de invitados, invitación a evento (Contenido > Experiencias > Asistentes).',
     InviteAttendeesSchema,
     writeAnnotations('Invite attendees to an event', { destructive: true, openWorld: true }),
     async (params) => {
@@ -404,6 +500,23 @@ export function registerEventOpsTools(server: McpServer, dataClient: DataClient,
           continue;
         }
         try {
+          if (params.allow_duplicates !== true) {
+            const existing = await hasTicketForEvent(api, id, invitee.email);
+            if (existing === true) {
+              results.push({ index, email: masked, status: 'skipped_existing', error_code: 'already_has_ticket' });
+              continue;
+            }
+            if (existing === 'inconclusive') {
+              results.push({
+                index,
+                email: masked,
+                status: 'failed',
+                error_code: 'duplicate_check_inconclusive',
+                error: 'Could not tell whether this person already has a ticket (too many similar attendees). Nobody was invited; confirm with the user and retry only this one with allow_duplicates=true.',
+              });
+              continue;
+            }
+          }
           await api.nevApi('POST', `/events/${id}/attendants/invite`, {
             email: invitee.email,
             notifyUser: params.notify_invitees,
@@ -429,19 +542,33 @@ export function registerEventOpsTools(server: McpServer, dataClient: DataClient,
         ticketTypeId: params.ticket_type_id,
         requested: params.invitees.length,
         invited,
+        skippedExisting: results.filter((r) => r.status === 'skipped_existing').length,
         notified: params.notify_invitees,
       });
+      const failed = results.filter((r) => r.status === 'failed').length;
+      const notAttempted = results.filter((r) => r.status === 'not_attempted').length;
+      const skipped = results.filter((r) => r.status === 'skipped_existing').length;
       const body = {
         event_id: id,
         notify_invitees: params.notify_invitees,
         requested: params.invitees.length,
         invited,
-        failed: results.filter((r) => r.status === 'failed').length,
-        not_attempted: results.filter((r) => r.status === 'not_attempted').length,
+        skipped_existing: skipped,
+        failed,
+        not_attempted: notAttempted,
         results,
+        ...(failed + notAttempted > 0
+          ? {
+              note:
+                'Partial result. Do NOT retry the whole list: the invitees with status "invited" already have their tickets and inviting them again would create more tickets (and e-mails). Retry only the ones with status "failed" or "not_attempted", after fixing the cause.',
+            }
+          : {}),
+        ...(skipped > 0
+          ? { skipped_note: 'Invitees with status "skipped_existing" already have a ticket for this event, so nothing was created for them. Pass allow_duplicates=true only if the user wants extra tickets for them.' }
+          : {}),
       };
       // Nothing worked: say so as an error so the model does not report success.
-      if (invited === 0) {
+      if (invited === 0 && (skipped === 0 || failed > 0)) {
         const first = results.find((r) => r.status === 'failed');
         return err({
           error: {

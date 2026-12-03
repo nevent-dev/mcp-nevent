@@ -118,6 +118,8 @@ export type CouponDiscountType = (typeof COUPON_DISCOUNT_TYPES)[number];
 
 export const COUPON_BULK_MAX = 100;
 export const COUPON_NAME_MAX = 100;
+/** A bulk coupon with more uses than this needs explicit confirmation. */
+export const COUPON_BULK_USES_CONFIRM_ABOVE = 1000;
 
 /** Ticket types, experiences or complements a coupon is limited to. */
 const restrictionIds = z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)).max(50);
@@ -170,11 +172,22 @@ export const CreateCouponsSchema = {
     .min(0)
     .max(1_000_000)
     .optional()
-    .describe('How many times each coupon can be used. Bulk: required, at least 1 (nev-api does not create unlimited bulk coupons). Single coupon: 0 or omitted means unlimited.'),
+    .describe(
+      'How many times each coupon can be used. Bulk: required, at least 1 (nev-api does not create unlimited bulk coupons); more than ' + COUPON_BULK_USES_CONFIRM_ABOVE + ' needs confirmed=true. ' +
+      'Single coupon: 0 or omitted means UNLIMITED uses and needs confirmed=true.'
+    ),
 
   restricted_ticket_types: restrictionIds.optional().describe('Limit the coupon to these ticket type IDs (from nevent_get_event, view tickets).'),
   restricted_experiences: restrictionIds.optional().describe('Limit the coupon to these experience IDs.'),
   restricted_complements: restrictionIds.optional().describe('Limit the coupon to these complement IDs.'),
+
+  confirmed: z
+    .boolean()
+    .optional()
+    .describe(
+      'Needed only for a high-risk coupon (the first call answers with what is risky and creates nothing): a 100 % discount, a fixed discount that covers the whole price of a ticket (or 100 euros or more when prices cannot be read), ' +
+      'unlimited uses on a single coupon, or more than ' + COUPON_BULK_USES_CONFIRM_ABOVE + ' uses per bulk coupon. Set it to true only after the user saw that warning and agreed.'
+    ),
 };
 
 // ---------------------------------------------------------------------------
@@ -251,6 +264,14 @@ export const InviteAttendeesSchema = {
     .optional()
     .describe('Language of the invitation e-mail and of the contact record created for new people: two letters (es, en, pt, fr...). Default "es".'),
 
+  allow_duplicates: z
+    .boolean()
+    .optional()
+    .describe(
+      'Default false: an invitee who ALREADY has a ticket for this event (looked up by e-mail in the event\'s attendee list) is skipped and reported, because nev-api would otherwise create ANOTHER ticket (and e-mail) for the same person. ' +
+      'Set true only when the user explicitly wants extra tickets for people who already have one.'
+    ),
+
   notify_invitees: z
     .boolean()
     .describe(
@@ -286,7 +307,7 @@ export const TicketSupportSchema = {
 
   ticket_id: z
     .string()
-    .regex(/^[A-Za-z0-9_.-]{1,80}$/, 'Must be a ticket ID')
+    .regex(/^(?!\.+$)[A-Za-z0-9_.-]{1,80}$/, 'Must be a ticket ID (not made only of dots)')
     .describe('Ticket ID (the `id` of a ticket in a sale from nevent_list_sales with purchase_id).'),
 
   email: z

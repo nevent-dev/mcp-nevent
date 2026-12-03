@@ -218,6 +218,37 @@ describe('nevent_segment_analysis (READ)', () => {
     expect(out.data.segment1).toEqual({ segmentId: 'a', segmentName: 'A', totalUsers: 10 });
   });
 
+  it('overlap states that nev-api only intersects the first 100 contacts of each segment', async () => {
+    const { impl } = routedFetch({
+      [`POST ${API}/segments/compare`]: {
+        segment1: { segmentId: 'a', segmentName: 'A', totalUsers: 100 },
+        segment2: { segmentId: 'b', segmentName: 'B', totalUsers: 100 },
+        commonUserCount: 0,
+        uniqueToSegment1Count: 100,
+        uniqueToSegment2Count: 100,
+        overlapPercentage: 0,
+      },
+    });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_segment_analysis', { view: 'overlap', segment_id: 'a', other_segment_id: 'b' })) as Json;
+    expect(out.note).toContain('primeros 100 contactos de cada segmento, no sobre la audiencia completa');
+    expect(out.note).toContain('first 100 contacts');
+  });
+
+  it('the description states the 100-contact limit and no longer sells overlap as a send de-duplication', () => {
+    const { server } = setupOps(routedFetch({}).impl);
+    const description = server.descriptions['nevent_segment_analysis']!;
+    expect(description).toContain('FIRST 100 contacts');
+    expect(description).not.toContain('avoid sending the same people');
+  });
+
+  it('the usage view carries no sampling note', async () => {
+    const { impl } = routedFetch({ [`GET ${API}/segments/a/usage`]: { segmentId: 'a', totalCampaignCount: 0, activeCampaignCount: 0, campaigns: [] } });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_segment_analysis', { view: 'usage', segment_id: 'a' })) as Json;
+    expect(out.note).toBeUndefined();
+  });
+
   it('usage lists the campaigns that use the segment', async () => {
     const { impl } = routedFetch({
       [`GET ${API}/segments/a/usage`]: {

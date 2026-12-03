@@ -51,7 +51,7 @@ const CONSEQUENCE: Readonly<Record<CampaignAction, string>> = {
   cancel: 'the campaign is cancelled and will never be sent. This cannot be undone: it would have to be created or cloned again.',
   stop: 'the campaign stops sending right now. Messages already delivered cannot be recalled and the campaign cannot be resumed.',
   reschedule:
-    'the campaign gets a new send time. If it is PAUSED it goes back to SCHEDULED and WILL be sent to its audience at that time.',
+    'the campaign gets a new send time. Both the current and the new send time shown here are UTC (Madrid is UTC+1 in winter and UTC+2 in summer): tell the user the new time in UTC or converted, saying which. If it is PAUSED it goes back to SCHEDULED and WILL be sent to its audience at that time.',
 };
 
 /** Params only some actions accept, with the actions that accept them. */
@@ -116,7 +116,7 @@ export function registerCampaignOpsTools(server: McpServer, dataClient: DataClie
           return err(
             confirmationRequired('confirmed', action, CONSEQUENCE[action], {
               ...pick(current, ['id', 'name', 'status', 'channel', 'scheduledTime']),
-              ...(scheduledTime !== undefined ? { newScheduledTime: scheduledTime } : {}),
+              ...(scheduledTime !== undefined ? { newScheduledTime: scheduledTime, timesAreUtc: true } : {}),
             })
           );
         }

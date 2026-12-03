@@ -135,6 +135,15 @@ export function projectSegmentUsage(raw: unknown): Record<string, unknown> {
 }
 
 /**
+ * nev-api `SegmentFacade.compareSegments` runs `executeSegment(id, 0, 100)` on each segment and
+ * intersects the user ids of those two first pages only, so every figure it returns is bounded by 100.
+ */
+export const OVERLAP_SAMPLE_NOTE =
+  'Calculado sobre los primeros 100 contactos de cada segmento, no sobre la audiencia completa. ' +
+  'Computed on the first 100 contacts of each segment, not on the whole audience: the figures (at most 100 each) and the percentage are only a rough sample, ' +
+  'not the real overlap. Do not use them to de-duplicate a send.';
+
+/**
  * Register the 2 audience read tools of phase 2.
  *
  * @param server       - The `McpServer` instance to register the tools on.
@@ -149,7 +158,7 @@ export function registerAudienceStatusTools(server: McpServer, dataClient: DataC
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_segment_analysis',
-    'Analyse saved segments without changing anything. overlap: compare TWO segments (segment_id and other_segment_id): contacts in both, contacts only in each, and the overlap percentage; use it to avoid sending the same people two campaigns or to check that two audiences really differ. usage: which campaigns use ONE segment, with their status and send time, and how many are active (a segment used by an active campaign cannot be archived); check it before editing a segment. Counts are computed live and can take a few seconds on big segments. To clone or recalculate a segment use nevent_manage_segment; to see the people use nevent_segment_execute. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: comparar segmentos, solape / solapamiento de audiencias, dónde se usa un segmento, campañas que usan el segmento (Audiencia > Segmentos).',
+    'Analyse saved segments without changing anything. overlap: ESTIMATE how much TWO segments (segment_id and other_segment_id) share. nev-api intersects only the FIRST 100 contacts of each segment, not the whole audience, so the counts and the percentage are a rough sample (every count is at most 100), never the real size of the overlap; use it only as a rough hint that two audiences look alike or different, and say so to the user. Do NOT use it to decide who would receive two campaigns or to de-duplicate a send. usage: which campaigns use ONE segment, with their status and send time, and how many are active (a segment used by an active campaign cannot be archived); check it before editing a segment. Counts are computed live and can take a few seconds on big segments. To clone or recalculate a segment use nevent_manage_segment; to see the people use nevent_segment_execute. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: comparar segmentos, solape / solapamiento de audiencias, dónde se usa un segmento, campañas que usan el segmento (Audiencia > Segmentos).',
     SegmentAnalysisSchema,
     { title: 'Segment analysis (overlap, usage)', ...READ_ONLY_ANNOTATIONS },
     async (params) => {
@@ -170,7 +179,7 @@ export function registerAudienceStatusTools(server: McpServer, dataClient: DataC
             segmentId1: params.segment_id,
             segmentId2: params.other_segment_id as string,
           });
-          return ok({ view, data: projectSegmentComparison(raw) });
+          return ok({ view, data: projectSegmentComparison(raw), note: OVERLAP_SAMPLE_NOTE });
         }
         const raw = await api.nevApi(`/segments/${encodeURIComponent(params.segment_id)}/usage`);
         return ok({ view, data: projectSegmentUsage(raw) });

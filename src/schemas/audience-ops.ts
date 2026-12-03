@@ -197,7 +197,7 @@ export const SegmentAnalysisSchema = {
   view: z
     .enum(SEGMENT_ANALYSIS_VIEWS)
     .describe(
-      'overlap: compare TWO segments (needs segment_id and other_segment_id): how many contacts they share, how many are only in each, overlap %. ' +
+      'overlap: rough ESTIMATE of how much TWO segments share (needs segment_id and other_segment_id), computed on the first 100 contacts of each segment only, not on the whole audience. ' +
       'usage: which campaigns use ONE segment (needs segment_id), and how many are active, before changing or archiving it.'
     ),
   segment_id: segmentIdParam,

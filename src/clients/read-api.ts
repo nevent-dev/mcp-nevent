@@ -35,6 +35,12 @@ export function unwrapEnvelope(raw: unknown): unknown {
 }
 
 /**
+ * The only nev-api paths {@link ReadApi.nevApiComputePost} may POST to: endpoints that COMPUTE an
+ * answer and change nothing. A new entry needs a review that the endpoint is side-effect free.
+ */
+export const COMPUTE_POST_ALLOWED_PATHS: readonly string[] = ['/segments/compare'];
+
+/**
  * Thin read facade over the two backends, bound to one MCP session.
  */
 export class ReadApi {
@@ -74,8 +80,13 @@ export class ReadApi {
    * POST to a nev-api endpoint that only COMPUTES an answer (no body, query params only), e.g.
    * `POST /segments/compare`. Reserved for such endpoints: anything that creates, changes,
    * sends or deletes goes through `WriteApi`, which only WRITE/DELETE tools may use.
+   *
+   * @throws Error when `path` is not in {@link COMPUTE_POST_ALLOWED_PATHS} (exact match, before any request or token read).
    */
   async nevApiComputePost(path: string, params?: ReadParams): Promise<unknown> {
+    if (!COMPUTE_POST_ALLOWED_PATHS.includes(path)) {
+      throw new Error(`nevApiComputePost is restricted to compute-only endpoints (${COMPUTE_POST_ALLOWED_PATHS.join(', ')}); "${path}" is not allowed. Use WriteApi for anything that changes data.`);
+    }
     const token = this.dataClient.getJwtToken();
     if (!token) {
       throw new NeventApiError({

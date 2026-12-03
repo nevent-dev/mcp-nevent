@@ -24,7 +24,7 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 - **Contacts (3 tools):** nevent_search_contacts | nevent_get_contact (profile, purchases, events, event activity, attendance, interactions) | nevent_fan_stats (totals, top fans)
 - **Audience (3 tools):** nevent_audience_reach | nevent_list_custom_fields | nevent_list_labels
 - **Audience changes (3 tools):** nevent_manage_labels (create / assign / unassign) | nevent_update_contact (personal data, custom fields, consents of ONE contact) | nevent_manage_segment (clone / refresh)
-- **Audience analysis (2 tools):** nevent_segment_analysis (overlap of two segments, campaigns using one) | nevent_import_status (contact imports: history, status)
+- **Audience analysis (2 tools):** nevent_segment_analysis (rough overlap estimate of two segments on their first 100 contacts, campaigns using one) | nevent_import_status (contact imports: history, status)
 - **Campaign actions (1 tool):** nevent_campaign_action (pause, cancel, reschedule, clone, stop)
 - **Event actions (6 tools):** nevent_event_lifecycle (publish, hide, pause sales, clone) | nevent_update_event_assistant_content (chatbot FAQs) | nevent_create_coupons | nevent_list_coupons | nevent_invite_attendees | nevent_ticket_support (resend, assign)
 - **Templates (8 tools):** nevent_list_templates | nevent_get_template | nevent_create_template | nevent_update_template | nevent_clone_template | nevent_rename_template | nevent_preview_template | nevent_send_test_template

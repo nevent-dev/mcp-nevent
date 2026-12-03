@@ -107,7 +107,7 @@ export const GetContactSchema = {
 
   row_key: z
     .string()
-    .regex(/^[A-Za-z0-9_:.\-~]{1,200}$/, 'Must be a rowKey returned by the event_activity overview')
+    .regex(/^(?!\.+$)[A-Za-z0-9_:.\-~]{1,200}$/, 'Must be a rowKey returned by the event_activity overview')
     .optional()
     .describe('event_activity only: open ONE row (figures, coverage and its first members). Copy rowKey from the overview; also needs snapshot_token.'),
 

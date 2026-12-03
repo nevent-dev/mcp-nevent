@@ -156,7 +156,7 @@ describe('nevent_create_coupons', () => {
     });
     const { server } = setupOps(impl);
     const out = parse(
-      await server.invoke('nevent_create_coupons', { event_id: EVENT_ID, code: 'WELCOME', discount_type: 'percentage', discount_value: 10, restricted_ticket_types: ['t1'] })
+      await server.invoke('nevent_create_coupons', { event_id: EVENT_ID, code: 'WELCOME', discount_type: 'percentage', discount_value: 10, uses_limit: 5, restricted_ticket_types: ['t1'] })
     ) as Json;
     const post = calls.find((c) => c.method === 'POST')!;
     expect(post.body).toEqual({
@@ -164,7 +164,7 @@ describe('nevent_create_coupons', () => {
       name: 'WELCOME',
       discountType: 'percentage',
       discountValue: 10,
-      usesLimit: 0,
+      usesLimit: 5,
       hasRestrictions: true,
       restrictedTicketTypes: ['t1'],
     });
@@ -188,7 +188,7 @@ describe('nevent_create_coupons', () => {
     const out = parse(
       await server.invoke('nevent_create_coupons', { event_id: EVENT_ID, quantity: 2, name: 'Promo', discount_type: 'fixed', discount_value: 5, uses_limit: 1 })
     ) as Json;
-    expect(calls[0]!.body).toEqual({ quantity: 2, name: 'Promo', discountType: 'fixed', discountValue: 5, usesLimit: 1 });
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ quantity: 2, name: 'Promo', discountType: 'fixed', discountValue: 5, usesLimit: 1 });
     expect(out.total_created).toBe(2);
     expect(out.coupons.map((c: Json) => c.code)).toEqual(['AAA', 'BBB']);
   });
@@ -196,8 +196,8 @@ describe('nevent_create_coupons', () => {
   it.each([
     [{ discount_type: 'percentage', discount_value: 10 }, 'code_or_quantity_required'],
     [{ code: 'ABC', quantity: 3, discount_type: 'percentage', discount_value: 10 }, 'param_not_applicable'],
-    [{ code: 'ABC', discount_type: 'percentage', discount_value: 150 }, 'invalid_discount'],
-    [{ code: 'ABC', discount_type: 'fixed', discount_value: 2.5 }, 'invalid_discount'],
+    [{ code: 'ABC', discount_type: 'percentage', discount_value: 150, uses_limit: 1 }, 'invalid_discount'],
+    [{ code: 'ABC', discount_type: 'fixed', discount_value: 2.5, uses_limit: 1 }, 'invalid_discount'],
     [{ quantity: 5, discount_type: 'percentage', discount_value: 10 }, 'uses_limit_required'],
     [{ quantity: 5, discount_type: 'percentage', discount_value: 10, uses_limit: 0 }, 'uses_limit_required'],
   ])('validates what nev-api does not: %j', async (extra, code) => {
@@ -205,6 +205,96 @@ describe('nevent_create_coupons', () => {
     const { server } = setupOps(impl);
     expect(errorOf(await server.invoke('nevent_create_coupons', { event_id: EVENT_ID, ...extra })).code).toBe(code);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('nevent_create_coupons: high-risk coupons need confirmed=true', () => {
+  const coupon = { id: 'c1', eventId: EVENT_ID, code: 'FREE100', discountType: 'percentage', discountValue: 100, usesLimit: 1 };
+  const typesUrl = `GET ${API}/events/${EVENT_ID}/tickets/types`;
+  const codesUrl = `GET ${API}/events/${EVENT_ID}/coupons/paginated`;
+  const base = { event_id: EVENT_ID, code: 'PROMO10', discount_type: 'percentage', discount_value: 10, uses_limit: 5 };
+
+  async function expectPreview(extra: Json, routes: Record<string, unknown>, mention: RegExp) {
+    const { impl, calls } = routedFetch({ [codesUrl]: { content: [], totalPages: 1 }, ...routes });
+    const { server } = setupOps(impl);
+    const error = errorOf(await server.invoke('nevent_create_coupons', { ...base, ...extra }));
+    expect(error.code).toBe('confirmation_required');
+    expect(error.param).toBe('confirmed');
+    expect(error.message).toMatch(mention);
+    expect(error.message).toContain('NOTHING WAS CHANGED');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  }
+
+  it('percentage 100: previews and creates nothing', async () => {
+    await expectPreview({ discount_value: 100 }, {}, /100 % discount/);
+  });
+
+  it('single coupon with unlimited uses (0 or omitted): previews and creates nothing', async () => {
+    await expectPreview({ uses_limit: 0 }, {}, /UNLIMITED/);
+    await expectPreview({ uses_limit: undefined }, {}, /UNLIMITED/);
+  });
+
+  it('bulk with more than 1000 uses per coupon: previews and creates nothing', async () => {
+    await expectPreview({ code: undefined, quantity: 3, uses_limit: 1001 }, {}, /1001 times/);
+  });
+
+  it('fixed discount covering the most expensive ticket (prices are in cents): previews', async () => {
+    await expectPreview(
+      { discount_type: 'fixed', discount_value: 50 },
+      { [typesUrl]: [{ id: 'a', regularPrice: 3000 }, { id: 'b', regularPrice: 5000 }, { id: 'old', regularPrice: 99999, deletedAt: '2026-01-01T00:00:00' }] },
+      /50 euros is at least the price of the most expensive ticket \(50 euros\)/
+    );
+  });
+
+  it('fixed discount below the price needs no confirmation', async () => {
+    const { impl, calls } = routedFetch({
+      [codesUrl]: { content: [], totalPages: 1 },
+      [typesUrl]: [{ id: 'a', regularPrice: 3000 }, { id: 'b', regularPrice: 5000 }],
+      [`POST ${API}/events/${EVENT_ID}/coupons`]: { ...coupon, discountType: 'fixed', discountValue: 49 },
+    });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_create_coupons', { ...base, discount_type: 'fixed', discount_value: 49 })) as Json;
+    expect(out.done).toBe(true);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('only the ticket types the coupon is restricted to count for the price check', async () => {
+    const { impl } = routedFetch({
+      [codesUrl]: { content: [], totalPages: 1 },
+      [typesUrl]: [{ id: 'cheap', regularPrice: 1000 }, { id: 'vip', regularPrice: 20000 }],
+      [`POST ${API}/events/${EVENT_ID}/coupons`]: coupon,
+    });
+    const { server } = setupOps(impl);
+    const error = errorOf(await server.invoke('nevent_create_coupons', { ...base, discount_type: 'fixed', discount_value: 10, restricted_ticket_types: ['cheap'] }));
+    expect(error.code).toBe('confirmation_required');
+  });
+
+  it('when prices cannot be read, a fixed discount of 100 euros or more needs confirmation and a smaller one does not', async () => {
+    await expectPreview({ discount_type: 'fixed', discount_value: 100 }, {}, /could not be read/);
+    const { impl } = routedFetch({ [codesUrl]: { content: [], totalPages: 1 }, [`POST ${API}/events/${EVENT_ID}/coupons`]: coupon });
+    const { server } = setupOps(impl);
+    expect(parse(await server.invoke('nevent_create_coupons', { ...base, discount_type: 'fixed', discount_value: 99 })).done).toBe(true);
+  });
+
+  it('with confirmed=true the coupon is created', async () => {
+    const { impl, calls } = routedFetch({ [codesUrl]: { content: [], totalPages: 1 }, [`POST ${API}/events/${EVENT_ID}/coupons`]: coupon });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_create_coupons', { ...base, discount_value: 100, uses_limit: 0, confirmed: true })) as Json;
+    expect(out.done).toBe(true);
+    expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ discountValue: 100, usesLimit: 0 });
+  });
+
+  it('an existing code is reported before asking for consent', async () => {
+    const { impl } = routedFetch({ [codesUrl]: { content: [{ code: 'PROMO10' }], totalPages: 1 } });
+    const { server } = setupOps(impl);
+    expect(errorOf(await server.invoke('nevent_create_coupons', { ...base, discount_value: 100 })).code).toBe('coupon_code_exists');
+  });
+
+  it('a low-risk coupon does not read ticket prices', async () => {
+    const { impl, calls } = routedFetch({ [codesUrl]: { content: [], totalPages: 1 }, [`POST ${API}/events/${EVENT_ID}/coupons`]: coupon });
+    const { server } = setupOps(impl);
+    await server.invoke('nevent_create_coupons', base);
+    expect(calls.some((c) => c.url.pathname.endsWith('/tickets/types'))).toBe(false);
   });
 });
 
@@ -244,6 +334,13 @@ describe('nevent_list_coupons (READ)', () => {
 
 describe('nevent_invite_attendees', () => {
   const url = `${API}/events/${EVENT_ID}/attendants/invite`;
+  const attendantsUrl = `GET ${API}/events/${EVENT_ID}/attendants`;
+  /** Attendee list double: `holders` already have a ticket; the search is a substring match like nev-api's. */
+  const attendants = (holders: string[]) => (u: URL) => {
+    const term = (u.searchParams.get('search') ?? '').toLowerCase();
+    const content = holders.filter((h) => h.toLowerCase().includes(term)).map((email) => ({ ticketId: `tk-${email}`, email }));
+    return { content, totalElements: content.length, number: 0 };
+  };
   const args = (invitees: Json[], extra: Json = {}) => ({
     event_id: EVENT_ID,
     ticket_type_id: 'tt1',
@@ -254,35 +351,107 @@ describe('nevent_invite_attendees', () => {
   });
 
   it('invites one by one with the nev-api cart shape and an explicit notifyUser', async () => {
-    const { impl, calls } = routedFetch({ [`POST ${url}`]: {} });
+    const { impl, calls } = routedFetch({ [`POST ${url}`]: {}, [attendantsUrl]: attendants([]) });
     const { server } = setupOps(impl);
     const out = parse(await server.invoke('nevent_invite_attendees', args([{ email: 'ana.garcia@example.com', quantity: 2 }, { email: 'bob@example.com' }]))) as Json;
-    expect(calls).toHaveLength(2);
-    expect(calls[0]!.body).toEqual({
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(2);
+    expect(posts[0]!.body).toEqual({
       email: 'ana.garcia@example.com',
       notifyUser: true,
       cartCreation: { eventId: EVENT_ID, language: 'es', items: [{ id: 'tt1', type: 'ticket', quantity: 2, upsell: [], upgrade: false }] },
     });
-    expect(calls[1]!.body.cartCreation.items[0].quantity).toBe(1);
-    expect(out).toMatchObject({ invited: 2, failed: 0, not_attempted: 0 });
+    expect(posts[1]!.body.cartCreation.items[0].quantity).toBe(1);
+    expect(out).toMatchObject({ invited: 2, failed: 0, not_attempted: 0, skipped_existing: 0 });
+    expect(out.note).toBeUndefined();
     // addresses come back masked
     expect(JSON.stringify(out)).not.toContain('ana.garcia@example.com');
     expect(out.results[0].email).toBe('a***@example.com');
   });
 
   it('notify_invitees=false is sent as false (never left null)', async () => {
-    const { impl, calls } = routedFetch({ [`POST ${url}`]: {} });
+    const { impl, calls } = routedFetch({ [`POST ${url}`]: {}, [attendantsUrl]: attendants([]) });
     const { server } = setupOps(impl);
     await server.invoke('nevent_invite_attendees', args([{ email: 'a@example.com' }], { notify_invitees: false }));
-    expect(calls[0]!.body.notifyUser).toBe(false);
+    expect(calls.find((c) => c.method === 'POST')!.body.notifyUser).toBe(false);
   });
 
-  it('reports a partial result: a 409 does not stop the rest, a 403 stops the rest', async () => {
+  it('looks each address up in the attendee list first (exact address, any case) and skips who already has a ticket', async () => {
+    const { impl, calls } = routedFetch({ [`POST ${url}`]: {}, [attendantsUrl]: attendants(['Ana@Example.com', 'xana@example.com.au']) });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_invite_attendees', args([{ email: 'ana@example.com' }, { email: 'bob@example.com' }]))) as Json;
+    const lookups = calls.filter((c) => c.method === 'GET');
+    expect(lookups.map((c) => c.url.searchParams.get('search'))).toEqual(['ana@example.com', 'bob@example.com']);
+    expect(lookups[0]!.url.searchParams.get('size')).toBe('50');
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts.map((c) => c.body.email)).toEqual(['bob@example.com']);
+    expect(out).toMatchObject({ invited: 1, skipped_existing: 1, failed: 0 });
+    expect(out.results.map((r: Json) => r.status)).toEqual(['skipped_existing', 'invited']);
+    expect(out.results[0].error_code).toBe('already_has_ticket');
+    expect(out.skipped_note).toContain('allow_duplicates=true');
+    expect(JSON.stringify(out)).not.toContain('ana@example.com');
+  });
+
+  it('a substring hit is not a ticket: "ana@example.com" is not "xana@example.com.au"', async () => {
+    const { impl, calls } = routedFetch({ [`POST ${url}`]: {}, [attendantsUrl]: attendants(['xana@example.com.au']) });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_invite_attendees', args([{ email: 'ana@example.com' }]))) as Json;
+    expect(out.invited).toBe(1);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('allow_duplicates=true skips the lookup and invites anyway', async () => {
+    const { impl, calls } = routedFetch({ [`POST ${url}`]: {}, [attendantsUrl]: attendants(['ana@example.com']) });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_invite_attendees', args([{ email: 'ana@example.com' }], { allow_duplicates: true }))) as Json;
+    expect(calls.some((c) => c.method === 'GET')).toBe(false);
+    expect(out).toMatchObject({ invited: 1, skipped_existing: 0 });
+  });
+
+  it('everyone already has a ticket: nothing is created and it is not an error', async () => {
+    const { impl, calls } = routedFetch({ [attendantsUrl]: attendants(['ana@example.com']) });
+    const { server } = setupOps(impl);
+    const out = parse(await server.invoke('nevent_invite_attendees', args([{ email: 'ana@example.com' }]))) as Json;
+    expect(out).toMatchObject({ invited: 0, skipped_existing: 1 });
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('an inconclusive lookup (more similar attendees than were read, none exact) invites nobody for that address', async () => {
+    const { impl, calls } = routedFetch({
+      [`POST ${url}`]: {},
+      [attendantsUrl]: () => ({ content: [{ email: 'other1@example.com' }], totalElements: 120 }),
+    });
+    const { server } = setupOps(impl);
+    const error = errorOf(await server.invoke('nevent_invite_attendees', args([{ email: 'a@example.com' }])));
+    expect(error.code).toBe('duplicate_check_inconclusive');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('a lookup refused with 403 stops the rest and invites nobody (it never falls back to inviting blind)', async () => {
+    const { impl, calls } = routedFetch({ [`POST ${url}`]: {}, [attendantsUrl]: status(403, { message: 'Forbidden' }) });
+    const { server } = setupOps(impl);
+    const error = errorOf(await server.invoke('nevent_invite_attendees', args([{ email: 'a@example.com' }, { email: 'b@example.com' }])));
+    expect(error.message).toContain('No invitation was created');
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(1);
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('does not claim that nev-api rejects duplicates with a 409; says that re-inviting creates more tickets', () => {
+    const { server } = setupOps(routedFetch({}).impl);
+    const description = server.descriptions['nevent_invite_attendees']!;
+    expect(description).not.toMatch(/refuses someone already invited/);
+    expect(description).toContain('does NOT refuse');
+    expect(description).toContain('ADDITIONAL tickets');
+    expect(description).toContain('do NOT retry the whole list');
+  });
+
+  it('reports a partial result with retry guidance: a 400 on one does not stop the rest, a 403 stops the rest', async () => {
     let n = 0;
     const { impl, calls } = routedFetch({
+      [attendantsUrl]: attendants([]),
       [`POST ${url}`]: (_u: URL, call: { body: Json }) => {
         n++;
-        if (call.body.email === 'dup@example.com') return status(409, { message: 'User dup@example.com already invited', code: 'ALREADY_INVITED' });
+        if (call.body.email === 'bad@example.com') return status(400, { message: 'Invalid cart for bad@example.com', code: 'INVALID_CART' });
         if (n >= 3) return status(403, { message: 'Forbidden' });
         return {};
       },
@@ -291,18 +460,20 @@ describe('nevent_invite_attendees', () => {
     const out = parse(
       await server.invoke(
         'nevent_invite_attendees',
-        args([{ email: 'a@example.com' }, { email: 'dup@example.com' }, { email: 'c@example.com' }, { email: 'd@example.com' }])
+        args([{ email: 'a@example.com' }, { email: 'bad@example.com' }, { email: 'c@example.com' }, { email: 'd@example.com' }])
       )
     ) as Json;
     expect(out.invited).toBe(1);
     expect(out.results.map((r: Json) => r.status)).toEqual(['invited', 'failed', 'failed', 'not_attempted']);
-    expect(out.results[1].error_code).toBe('ALREADY_INVITED');
-    expect(out.results[1].error).not.toContain('dup@example.com');
-    expect(calls).toHaveLength(3);
+    expect(out.results[1].error_code).toBe('INVALID_CART');
+    expect(out.results[1].error).not.toContain('bad@example.com');
+    expect(out.note).toContain('Do NOT retry the whole list');
+    expect(out.note).toContain('"failed" or "not_attempted"');
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(3);
   });
 
   it('when nothing worked it is an error, so the model does not report success', async () => {
-    const { impl } = routedFetch({ [`POST ${url}`]: status(404, { message: 'Ticket type not found' }) });
+    const { impl } = routedFetch({ [attendantsUrl]: attendants([]), [`POST ${url}`]: status(404, { message: 'Ticket type not found' }) });
     const { server } = setupOps(impl);
     const error = errorOf(await server.invoke('nevent_invite_attendees', args([{ email: 'a@example.com' }])));
     expect(error.message).toContain('No invitation was created');
@@ -362,6 +533,7 @@ describe('audit line of an executed action', () => {
         [`POST ${API}/tickets/tk1/assign/change`]: {},
         [`PATCH ${API}/users/u1/admin/personal-data`]: {},
         [`POST ${API}/events/${EVENT_ID}/attendants/invite`]: {},
+        [`GET ${API}/events/${EVENT_ID}/attendants`]: { content: [], totalElements: 0 },
       });
       const { server } = setupOps(impl);
       await server.invoke('nevent_ticket_support', { action: 'assign', ticket_id: 'tk1', email: 'new.owner@example.com', confirmed: true });

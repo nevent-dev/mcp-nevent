@@ -103,9 +103,14 @@ function personalDataBody(input: PersonalDataInput): Record<string, string> {
   return body;
 }
 
-/** `true` when any personal-data field is sent as `""` (nev-api clears the value). */
+/** A value that clears the field: empty or only whitespace (nev-api trims it, so `" "` clears like `""`). */
+function isClearing(value: string): boolean {
+  return value.trim() === '';
+}
+
+/** `true` when any personal-data field is sent empty or whitespace-only (nev-api clears the value). */
 function clearsPersonalData(input: PersonalDataInput): boolean {
-  return Object.values(personalDataBody(input)).some((value) => value === '');
+  return Object.values(personalDataBody(input)).some(isClearing);
 }
 
 /** Plain-language list of what a confirmed `nevent_update_contact` call would change (no values). */
@@ -225,7 +230,7 @@ export function registerAudienceOpsTools(server: McpServer, dataClient: DataClie
         return err(invalidRequest('Nothing to change: send personal_data, custom_fields or communication_preferences.', 'nothing_to_update'));
       }
 
-      const clears = (personal ? clearsPersonalData(personal) : false) || (customFields?.some((f) => f.value === '') ?? false);
+      const clears = (personal ? clearsPersonalData(personal) : false) || (customFields?.some((f) => isClearing(f.value)) ?? false);
       if ((prefs !== undefined || clears) && params.confirmed !== true) {
         return err(
           confirmationRequired(

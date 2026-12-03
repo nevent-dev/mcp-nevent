@@ -435,7 +435,7 @@ const HELP_AUDIENCE = `
 - nevent_audience_reach(segment_ids?, definitions?, channels?, consent_mode?) — combined reach (UNION, up to 20 segments) and contactability per channel. Sends and saves nothing
 - nevent_list_custom_fields(view?, property_name?, limit?) — definitions (default), usage (fields that hold data + record counts) or values (samples of one field)
 - nevent_list_labels(view?, label_id?, search?, tenant_only?, page?, page_size?) — labels («Carpetas»): list, or users / events / campaigns / segments filed under one label
-- nevent_segment_analysis(view, segment_id, other_segment_id?) — overlap of two segments, or which campaigns use one
+- nevent_segment_analysis(view, segment_id, other_segment_id?) — rough overlap estimate of two segments (first 100 contacts of each), or which campaigns use one
 - nevent_import_status(view?, job_id?, page?, page_size?) — contact imports of the last 10 days (counts, reasons, sync) or one import live. Never returns contact data or file links
 
 ## Tools that change data (Admin or Owner role)
@@ -466,9 +466,9 @@ All of them need the Admin or Owner role in the organization (nev-api enforces i
 - nevent_campaign_action(campaign_id, action) — pause (hold a SCHEDULED campaign), cancel (never send; SCHEDULED or PAUSED), reschedule (new scheduled_time; a PAUSED campaign goes back to SCHEDULED, which is how to resume), clone (new DRAFT, optional name), stop (halt a sending campaign; what was sent cannot be recalled; optional reason). To create or send use nevent_create_campaign / nevent_schedule_campaign
 - nevent_event_lifecycle(event_id, action) — publish (DRAFT to live, no unpublish), hide / unhide (public listings), set_state (state=PAUSED stops sales, ACTIVE resumes; not for DRAFT), clone (the copy is created LIVE and on sale, not a draft). There is no draft creation here and event content is edited in the admin
 - nevent_update_event_assistant_content(event_id, min_age?, access_rules?, faqs?) — what the support assistant tells attendees. faqs REPLACES the whole list: read the current ones with nevent_get_event (view details), send the full final list
-- nevent_create_coupons(event_id, discount_type, discount_value, code | quantity, uses_limit?, restricted_*) — percentage 0-100 or fixed in WHOLE euros; code = one coupon, quantity (1-100) = generated codes (bulk needs uses_limit >= 1). 100 percent means free tickets
+- nevent_create_coupons(event_id, discount_type, discount_value, code | quantity, uses_limit?, restricted_*) — percentage 0-100 or fixed in WHOLE euros; code = one coupon, quantity (1-100) = generated codes (bulk needs uses_limit >= 1). 100 percent means free tickets A high-risk coupon (100 percent, a fixed discount covering a whole ticket price, unlimited uses on a single coupon, more than 1000 uses in bulk) needs confirmed=true after the user agreed; the first call without it creates nothing.
 - nevent_list_coupons(event_id, view=list|export) — read the coupons, or get a temporary spreadsheet link
-- nevent_invite_attendees(event_id, ticket_type_id, invitees[], notify_invitees, confirmed=true) — complimentary tickets; up to 25 people, processed one by one with a per-person result; notify_invitees decides whether they are e-mailed now
+- nevent_invite_attendees(event_id, ticket_type_id, invitees[], notify_invitees, confirmed=true) — complimentary tickets; up to 25 people, processed one by one with a per-person result; notify_invitees decides whether they are e-mailed now Someone who already has a ticket is skipped unless allow_duplicates=true (nev-api would otherwise issue another ticket); on a partial result retry only the failed / not_attempted ones.
 - nevent_ticket_support(action=resend|assign, ticket_id, email?, confirmed=true) — resend goes to the current owner at the address the ticket has; assign moves the ticket to the new email
 
 ## Partial results
