@@ -107,6 +107,19 @@ export const TOOL_OPERATIONS: Readonly<Record<string, OperationType>> = Object.f
   nevent_list_events: 'READ',
   nevent_event_sales_provenance: 'READ',
 
+  // Coverage phase 1 — all read-only (nev-api / nev-data-api GET, plus the read-only audience preview POST).
+  // Contacts and sales carry personal data: they are READ like nevent_segment_execute (admin role enforced by the APIs).
+  nevent_get_event: 'READ',
+  nevent_list_sales: 'READ',
+  nevent_list_editions: 'READ',
+  nevent_search_contacts: 'READ',
+  nevent_get_contact: 'READ',
+  nevent_fan_stats: 'READ',
+  // audience-preview is a POST only because its body is a segment definition: it estimates, sends and saves nothing.
+  nevent_audience_reach: 'READ',
+  nevent_list_custom_fields: 'READ',
+  nevent_list_labels: 'READ',
+
   // Sprint 2: Template tools (read from MongoDB)
   nevent_list_templates: 'READ',
   nevent_get_template: 'READ',

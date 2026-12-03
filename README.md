@@ -7,7 +7,7 @@
 [![Help Center](https://img.shields.io/badge/docs-help.nevent.ai-8B5CF6)](https://help.nevent.ai/en/nevent-ai/)
 [![smithery badge](https://smithery.ai/badge/samuel-fraga/nevent-mcp)](https://smithery.ai/servers/samuel-fraga/nevent-mcp)
 
-Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 64 tools across 10 groups (analytics, segmentation, campaigns, templates, deliverability, paid media, short URLs, media library, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
+Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 73 tools across 12 groups (analytics, segmentation, campaigns, templates, deliverability, paid media, short URLs, media library, events and sales, contacts and audience, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
 
 📚 **Full documentation:** **<https://help.nevent.ai/en/nevent-ai/>**
 
@@ -117,7 +117,7 @@ Add to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claud
 | Overview, transports and architecture | <https://help.nevent.ai/en/nevent-ai/developers/> |
 | Local installation and env vars | <https://help.nevent.ai/en/nevent-ai/developers/local-installation/> |
 | Multi-tenant model | <https://help.nevent.ai/en/nevent-ai/developers/multi-tenant/> |
-| Reference of all 64 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
+| Reference of all 73 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
 | Troubleshooting and error codes | <https://help.nevent.ai/en/nevent-ai/developers/troubleshooting/> |
 
 ---
@@ -203,7 +203,7 @@ Authorization: Bearer <the promoter's nev-api JWT>
   repository. Requests are also capped per IP (600/min, applied before body parsing) and per token (300/min). `GET /health` is unauthenticated for load balancers and returns only `{status, version, commitSha}`.
 
 - **Write policy (off by default).** By default every session is READ-only
-  (47 tools). `MCP_BEARER_PASSTHROUGH_WRITES=human` additionally exposes, to
+  (56 tools). `MCP_BEARER_PASSTHROUGH_WRITES=human` additionally exposes, to
   sessions of a person (`principalType` HUMAN verified in `/auth/me`), 12
   write tools: `nevent_create_segment`, `nevent_update_segment`,
   `nevent_create_template`, `nevent_update_template`, `nevent_clone_template`,

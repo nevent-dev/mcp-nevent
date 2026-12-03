@@ -47,6 +47,14 @@ import type {
 // ---------------------------------------------------------------------------
 
 /**
+ * The `valuation` object nev-data-api expects for a reporting currency. Amounts are always stored in hundredths
+ * (scale 2); the context version is left to nev-data-api, which checks the currency against the organization's own.
+ */
+export function reportingValuation(currency: string): { currency: string; scale: 2; contextVersion: null } {
+  return { currency, scale: 2, contextVersion: null };
+}
+
+/**
  * Client for the nev-data-api service (data.nevent.es).
  *
  * In HTTP mode, one DataClient is created per MCP session and authenticates
@@ -229,11 +237,25 @@ export class DataClient extends BaseClient {
    *
    * Tenant is resolved server-side from the bearer JWT — do NOT pass tenant_id.
    *
-   * @param year  - Calendar year, e.g. 2026.
-   * @param month - Calendar month, 1-12.
+   * @param year    - Calendar year, e.g. 2026.
+   * @param month   - Calendar month, 1-12.
+   * @param options - `timeZone` (IANA; applied only when the organization adopted the business time zone) and
+   *                  `reportingCurrency` (ISO 4217; valued only when it is the organization's reporting currency).
+   *                  Both are omitted from the body when not given, so the request is today's.
    */
-  async getCampaignReport(year: number, month: number): Promise<CampaignReportResponse> {
-    return this.post<CampaignReportResponse>('/analytics/campaign-report', { year, month });
+  async getCampaignReport(
+    year: number,
+    month: number,
+    options: { timeZone?: string; reportingCurrency?: string } = {}
+  ): Promise<CampaignReportResponse> {
+    return this.post<CampaignReportResponse>('/analytics/campaign-report', {
+      year,
+      month,
+      ...(options.timeZone !== undefined ? { timeZone: options.timeZone } : {}),
+      ...(options.reportingCurrency !== undefined
+        ? { valuation: reportingValuation(options.reportingCurrency) }
+        : {}),
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -243,7 +265,7 @@ export class DataClient extends BaseClient {
   /**
    * Sales provenance of one event.
    * Maps to GET /events/{eventId}/overview (view `overview`) or
-   * GET /events/{eventId}/sales-provenance/{summary|daily|campaigns}.
+   * GET /events/{eventId}/sales-provenance/{summary|daily|campaigns|purchases}.
    *
    * Tenant scope comes only from the bearer JWT (the selected tenant and its
    * descendants) — do NOT pass tenant_id. nev-data-api wraps successful responses in
@@ -255,7 +277,7 @@ export class DataClient extends BaseClient {
    */
   async getEventSalesProvenance(
     eventId: string,
-    view: 'overview' | 'summary' | 'daily' | 'campaigns',
+    view: 'overview' | 'summary' | 'daily' | 'campaigns' | 'purchases',
     params: Record<string, QueryParamValue>
   ): Promise<unknown> {
     const id = encodeURIComponent(eventId);
@@ -348,12 +370,43 @@ export class DataClient extends BaseClient {
    */
   async getDimensionValues(
     criterionId: string,
-    search?: string
+    search?: string,
+    level?: string
   ): Promise<DimensionValuesResponse> {
     return this.post<DimensionValuesResponse>('/dimensions/values', {
       criterion_id: criterionId,
+      // nev-data-api reads `search_term`; `search` is kept for older deployments.
+      search_term: search,
       search,
+      // One level of an option tree such as «Compra en tienda» (product, variant, collection, product_type).
+      ...(level !== undefined ? { level } : {}),
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Audience reach
+  // -------------------------------------------------------------------------
+
+  /**
+   * Combined reach and per-channel contactability of up to 20 segment definitions (UNION).
+   * Maps to POST /segments/audience-preview. Read-only estimation: nothing is sent or saved.
+   *
+   * @param definitions - 1-20 segment definitions (ids are generated when missing).
+   * @param channels    - Subset of EMAIL, SMS, PUSH.
+   * @param consentMode - MARKETING (default) or TRANSACTIONAL.
+   */
+  async previewAudience(
+    definitions: SegmentDefinition[],
+    channels: string[],
+    consentMode: 'MARKETING' | 'TRANSACTIONAL'
+  ): Promise<Record<string, unknown>> {
+    const raw = await this.post<Record<string, unknown>>('/segments/audience-preview', {
+      definitions: definitions.map((d) => this.addAutoIds(d)),
+      channels,
+      consent_mode: consentMode,
+    });
+    const { success: _success, ...rest } = raw ?? {};
+    return rest;
   }
 
   // -------------------------------------------------------------------------

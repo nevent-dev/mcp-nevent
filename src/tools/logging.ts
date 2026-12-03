@@ -21,6 +21,9 @@
  *   Sensitive fields (`jwt`, `token`, `password`, `access_token`,
  *   `refresh_token`, `authorization`, `cookie`) are replaced with
  *   `[REDACTED]` by `redactSensitiveFields` before persistence.
+ *   Free-text search params of the tools that look people up (contact search,
+ *   sales search, ...) are redacted by tool, and e-mail addresses and phone
+ *   numbers are masked inside any string value. Ids are kept as they are.
  *   See `redactSensitiveFields` for the complete redaction rules.
  *
  *   NOTE: `params` bodies may contain real segment names, campaign subjects,
@@ -301,6 +304,53 @@ function isSensitiveKey(key: string): boolean {
 }
 
 /**
+ * Free-text search params that can hold a person's name, e-mail or phone, per tool.
+ * They are stored as `[REDACTED]`: what a user searched for is personal data, and the
+ * audit log only needs to know that the search happened (the tool name and latency are kept).
+ */
+const PII_PARAMS_BY_TOOL: Readonly<Record<string, readonly string[]>> = {
+  nevent_search_contacts: ['query'],
+  nevent_get_contact: ['activity_query'],
+  nevent_list_sales: ['search'],
+  nevent_list_labels: ['search'],
+};
+
+const EMAIL_PATTERN = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+/** A run of digits that may be separated by spaces, dots, dashes or parentheses; checked by `maskPhones`. */
+const PHONE_CANDIDATE = /(?<![\w-])\+?\d[\d ().-]{5,}\d(?![\w-])/g;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_MASK_DEPTH = 6;
+
+/** Replace phone-like numbers (8 to 15 digits, not a plain date) by `[phone]`. */
+function maskPhones(text: string): string {
+  return text.replace(PHONE_CANDIDATE, (match) => {
+    const digits = match.replace(/\D/g, '').length;
+    if (digits < 8 || digits > 15 || ISO_DATE.test(match)) return match;
+    return '[phone]';
+  });
+}
+
+/** Replace e-mail addresses and phone numbers inside a string by `[email]` / `[phone]`. */
+export function maskPiiInString(text: string): string {
+  return maskPhones(text.replace(EMAIL_PATTERN, '[email]'));
+}
+
+/** Mask e-mails and phones in every string of `value`, to a bounded depth. Returns a copy. */
+function maskPiiDeep(value: unknown, depth: number): unknown {
+  if (typeof value === 'string') return maskPiiInString(value);
+  if (depth >= MAX_MASK_DEPTH) return value;
+  if (Array.isArray(value)) return value.map((item) => maskPiiDeep(item, depth + 1));
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = maskPiiDeep(item, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
  * Clone a tool call parameter object and replace sensitive field values with
  * the literal string `"[REDACTED]"`.
  *
@@ -313,11 +363,17 @@ function isSensitiveKey(key: string): boolean {
  * - Arrays at the top level are cloned element by element. If an element is a
  *   plain object, its keys are redacted one level deep (same as nested objects
  *   above). Primitive array elements are left unchanged.
+ * - When `toolName` is given, the free-text search params listed for that tool in
+ *   `PII_PARAMS_BY_TOOL` (e.g. `query` of `nevent_search_contacts`) are replaced
+ *   too: what was searched for may be a person's name, e-mail or phone.
+ * - Whatever the tool, e-mail addresses and phone numbers found inside any string
+ *   value (to a bounded depth) are masked as `[email]` / `[phone]`. Ids are kept.
  * - The function does NOT mutate the input object.
  * - Non-object, non-array values are returned unchanged (though in practice
  *   the input will always be `Record<string, unknown>`).
  *
- * @param params - Raw parameter object from a tool handler.
+ * @param params   - Raw parameter object from a tool handler.
+ * @param toolName - Tool the params belong to; enables the per-tool free-text redaction.
  * @returns      A new object with sensitive values replaced by `"[REDACTED]"`.
  *
  * @example
@@ -330,12 +386,14 @@ function isSensitiveKey(key: string): boolean {
  * ```
  */
 export function redactSensitiveFields(
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  toolName?: string
 ): Record<string, unknown> {
+  const piiKeys = new Set(toolName !== undefined ? (PII_PARAMS_BY_TOOL[toolName] ?? []) : []);
   const result: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(params)) {
-    if (isSensitiveKey(key)) {
+    if (isSensitiveKey(key) || piiKeys.has(key)) {
       result[key] = '[REDACTED]';
     } else if (Array.isArray(value)) {
       // Redact one level deep inside array elements that are plain objects
@@ -353,7 +411,7 @@ export function redactSensitiveFields(
     }
   }
 
-  return result;
+  return maskPiiDeep(result, 0) as Record<string, unknown>;
 }
 
 /**
@@ -493,7 +551,7 @@ export function applyLoggingToServer(
           error_message: message,
           latency_ms: latency,
           session_id: getSessionId ? getSessionId() : null,
-          params: redactSensitiveFields(params),
+          params: redactSensitiveFields(params, toolName),
           response_size_bytes: null,
         });
 
@@ -544,7 +602,7 @@ export function applyLoggingToServer(
         error_message: errorMessage,
         latency_ms: latency,
         session_id: getSessionId ? getSessionId() : null,
-        params: redactSensitiveFields(params),
+        params: redactSensitiveFields(params, toolName),
         response_size_bytes: responseSizeBytes,
       });
 

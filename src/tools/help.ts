@@ -31,7 +31,9 @@ Available topics:
 - **paid_media** — Meta/Google/TikTok paid ads tools guide
 - **short_urls** — Short URL tracking and campaign link tools guide
 - **media** — Image upload, list, and delete tools guide
-- **events** — Event list and event sales provenance guide
+- **events** — Event list, one event in depth, sales provenance, sales list and editions guide
+- **contacts** — Contact search, contact detail views and fan statistics guide
+- **audience** — Audience reach, custom fields and labels guide
 
 Call nevent_help with topic="<name>" for detailed guidance on any category.
 
@@ -44,10 +46,15 @@ Users speak in the names of the admin panel (Spanish or English). Map them like 
 | Mis campañas / My campaigns | campañas, envíos, comunicaciones, newsletters, mailings | nevent_list_campaigns, nevent_create_campaign — topic campaigns |
 | Plantillas / Templates | diseños de email, plantillas de email | nevent_list_templates, nevent_create_template — topic templates |
 | Segmentos / Segments (Audiencia) | audiencias, listas de contactos | nevent_list_segments, nevent_create_segment — topic segments |
-| Fans (Audiencia) | contactos, clientes, asistentes | nevent_segment_execute, nevent_analytics_query |
+| Fans / Contactos (Audiencia > Fans) | contactos, clientes, asistentes, ficha del fan | nevent_search_contacts, nevent_get_contact, nevent_fan_stats (top fans), nevent_segment_execute — topic contacts |
+| Ventas (Contenido > Ventas) | compras, pedidos, transacciones | nevent_list_sales; origen de las ventas: nevent_event_sales_provenance — topic events |
+| Ediciones / Editions (Contenido) | edición de un festival | nevent_list_editions — topic events |
+| Carpetas / Etiquetas / Labels | tags | nevent_list_labels — topic audience |
+| Campos personalizados / Custom fields (Ajustes) | propiedades de contacto | nevent_list_custom_fields — topic audience |
+| Alcance de audiencia | cuántos reciben, contactables por canal | nevent_audience_reach — topic audience |
 | Analytics (Campañas > Analytics) | informes, estadísticas, métricas | nevent_analytics_query, nevent_campaign_report — topic analytics |
 | Paid Ads | anuncios, publicidad de pago, Meta/Google/TikTok Ads | topic paid_media |
-| Experiencias / Eventos / Ventas (Contenido) | eventos, entradas vendidas, origen de ventas | nevent_list_events, nevent_event_sales_provenance — topic events |
+| Experiencias / Eventos (Contenido) | eventos, entradas, asistentes, lineup, valoraciones | nevent_list_events, nevent_get_event, nevent_event_sales_provenance — topic events |
 | Biblioteca de medias / Media library | imágenes, archivos | nevent_upload_image, nevent_list_images — topic media |
 | Entregabilidad (pestaña de una campaña) | rebotes, bajas, spam | nevent_get_campaign_deliverability, nevent_get_campaign_unsubscribes |
 
@@ -92,6 +99,18 @@ nevent_list_short_url_destinations(search="<page>") → [read totalClicks, links
 
 ## 11. "Where do the ticket sales of this event come from?"
 nevent_list_events(search="<name>", nature=TICKETED, future=false if it already happened) → nevent_event_sales_provenance(event_id, view=overview, from, to) → view=summary (dimension=marketing, then level=medium/campaign with parent) → view=daily → view=campaigns
+
+## 12. "How is this event doing?"
+nevent_list_events(search="<name>") → nevent_get_event(event_id, view=details) → view=tickets (price, quantity, sold) → view=availability → view=attendance / abandoned_carts / ratings / web_traffic as needed
+
+## 13. "Who bought a ticket for this event / look up a customer"
+nevent_list_sales(event_id=..., search="<email or name>") → nevent_list_sales(purchase_id=<id>) for one sale; or nevent_search_contacts(query) → nevent_get_contact(user_id, view=purchases | events | attendance | interactions)
+
+## 14. "How many people will this campaign reach on each channel?"
+nevent_list_segments → nevent_audience_reach(segment_ids=[...], channels=[EMAIL, SMS, PUSH]) → nevent_create_campaign → nevent_quote_campaign
+
+## 15. "Who are our best fans?"
+nevent_fan_stats(view=top_fans, rank_by=total_spent, page_size=10) → nevent_get_contact(user_id) for one of them
 `.trim();
 
 const HELP_ERRORS = `
@@ -108,6 +127,10 @@ const HELP_ERRORS = `
 | network_error | Cannot reach data.nevent.es or api.nevent.es | Retry once after 2s | "Connection issue. Please try again." |
 | unexpected_error | Unhandled exception | Log and retry once | "Unexpected error occurred. Please try again." |
 | server_error | 5xx from nev-api or nev-data-api | Retry once with backoff | "Server error. Please try again in a moment." |
+| CONTACT_PROFILES_UNPUBLISHED | attendance, abandoned_carts, top_fans, event_activity: the organization's contact profiles are not published yet (HTTP 503) | Do not retry; use a view that does not need it | "That figure is not available yet for your organization (Nevent is still migrating its contact profiles)." |
+| ACTIVITY_DISABLED | nevent_get_contact view=event_activity not enabled in this environment | Do not retry; use view=purchases or events | "The event-activity history is not enabled yet." |
+| AUTHORITY_CHANGED | Role or organization of the user changed after connecting | Ask to reconnect | "Please reconnect the Nevent connector." |
+| FANS_BUSY / FANS_TIMEOUT / SALES_BUSY / SALES_TIMEOUT | Listing infrastructure busy | Retry once with a smaller page | "The list is busy; trying again with fewer rows." |
 `.trim();
 
 const HELP_TENANTS = `
@@ -158,10 +181,13 @@ const HELP_ANALYTICS = `
 - timeRange: { field, from, to } — always filter by time to avoid full scans
 - filters: array of { field, operator, value }
 - limit: default 100, max 10000
+- timeZone (IANA, e.g. Europe/Madrid) and weekStart: cut and group days / weeks / months / hours in the business time zone. Only applied when the organization adopted it (nevent_get_regional_settings, in_use); otherwise UTC
+- reporting_currency (ISO 4217): value purchases in the organization's reporting currency, with the metric field reporting_amount of the purchases collection (hundredths). Without metadata.valuation in the response the amounts are EUR
+- nevent_campaign_report(year, month, timeZone?, reporting_currency?) — the same two options for the monthly report (appliedTimeZone and valuation say what was applied)
 
 ## Segmentation tools
 - nevent_segmentation_criteria — list all audience criteria with operators
-- nevent_dimension_values(criterion_id) — autocomplete valid values
+- nevent_dimension_values(criterion_id, search?, level?) — autocomplete valid values; level (product | variant | collection | product_type) lists one level of the shop-purchase criterion («Compra en tienda»)
 - nevent_segment_preview(definition) — estimate audience size without saving
 - nevent_segment_execute(definition, page, page_size) — paginated contact list
 `.trim();
@@ -203,6 +229,8 @@ Stanzas are AND-combined: a fan must match EVERY stanza.
 - ENTITY operators (is/is_not): value can be string OR array of strings.
 - Do NOT combine attendance criteria with spending criteria in the same stanza — use separate stanzas.
 - Always preview before creating: nevent_segment_preview(definition) → check estimatedCount.
+- Spend in another currency: a spend criterion (total_spent, edition_spent, average spend) accepts threshold_currency (ISO 4217, e.g. "SAR"); each fan's spend is valued in that currency before it is compared with value. Allowed: EUR or the organization's reporting currency (nevent_get_regional_settings). Example: { criterion_id: "total_spent", operator: "gte", value: 200, threshold_currency: "SAR" }
+- To see how many people a combination of segments reaches per channel: nevent_audience_reach.
 
 ## Permissions
 - list/get: read-only
@@ -217,7 +245,7 @@ const HELP_CAMPAIGNS = `
 - nevent_get_campaign(campaign_id) — full campaign detail
 - nevent_get_campaign_insights(campaign_id) — AI insights + anomaly detection
 - nevent_campaign_report(campaignId, timeRange?) — 13 parallel analytics queries in one call
-- nevent_get_campaign_metrics(campaign_id) — operational delivery/engagement counters straight from nev-api
+- nevent_get_campaign_metrics(campaign_id, view?, start_date?, end_date?, aggregation?, event_type?) — operational delivery/engagement counters straight from nev-api (view=summary). SMS campaigns: view=sms_stats (queued / sent / delivered / failed, delivery rate) or sms_timeline; push campaigns: view=push_timeline. Timelines need start_date and end_date (max 90 days), DAILY or HOURLY
 - nevent_list_campaign_recipients(campaign_id, status?, segment_id?, search?, page?, page_size?) — per-recipient drill-down
 - nevent_quote_campaign(channel, segment_ids?, transactional?) — credit cost + eligible audience BEFORE sending (no debit, no send). WHATSAPP_ONLY adds estimatedEligible.whatsapp, whatsappExclusions and whatsappConsentSources; the audience block is null for WhatsApp mixed with another channel, more than 20 segments or a data-api failure
 - nevent_get_campaign_deliverability(campaign_id, view?, bounce_type?) — bounces/complaints of one email campaign (summary | bounce_reasons | segment_breakdown)
@@ -307,20 +335,84 @@ const HELP_EVENTS = `
 
 ## Tools (read-only)
 - nevent_list_events(search?, future?, nature?, active_only?, sort?, order?, page?, page_size?) — events of the active tenant, paginated (default 25, max 100). future=false for past events
-- nevent_event_sales_provenance(event_id, from, to, view?, tz?, currency?, population?, dimension?, level?, parent?, top?, search?) — where the ticket sales of one event come from
+- nevent_get_event(event_id, view?, from?, to?, page?, page_size?) — ONE event in depth (see views below)
+- nevent_event_sales_provenance(event_id, from, to, view?, tz?, currency?, population?, dimension?, level?, parent?, top?, search?, key?, page?, page_size?) — where the ticket sales of one event come from
+- nevent_list_sales(search?, states?, type?, event_id?, from?, to?, min_amount_cents?, max_amount_cents?, sort_by?, sort_dir?, page?, page_size?, cursor?, edge?, purchase_id?) — the sales list, or one sale (purchase_id)
+- nevent_list_editions(edition_id?, view?, q?, page?, page_size?) — editions (the same celebration across providers); with edition_id the edition and its events
+
+## nevent_get_event views
+- details (default) — name, state, dates, venue, URL, description, counts
+- tickets — ticket types: price, quantity, sold (minor units, as stored)
+- availability — tickets still on sale per ticket type
+- attendance — tickets issued, checked in, holders, no-shows (needs published contact profiles)
+- abandoned_carts — abandoned and recovered carts and their value (needs published contact profiles)
+- ratings — average, distribution and a page of ratings
+- lineup — sessions and performers, plus the music profile
+- web_traffic — Google Analytics 4 traffic of the event pages (needs GA4 connected; from / to, default 28 days)
+- campaign_performance — results of the paid campaigns linked to the event (from / to)
 
 ## Sales provenance views
 - overview — totals, coverage and freshness per block. Read it first
 - summary (default) — grouped by provider | distribution | purchaseChannel | promoCode | marketing (UTM). Marketing drills down: level=source, then medium (parent = source group key), then campaign (parent = medium group key)
 - daily — day-by-day series stacked by provider | distribution | purchaseChannel | promoCode (top 1-10)
 - campaigns — sales attributed to Nevent campaigns through tracking links
+- purchases — the individual purchases behind ONE summary group: pass key (copied from the summary) with the same dimension / level / parent; page starts at 1, max 100 per page. A CSV file of the whole group is exported by the user from the admin panel, never by this tool
+
+## Sales list
+- Rows: buyer name and email, event, date, state, status, type (tickets | cashless | shop), total in minor units, currency. SUCCEEDED / COMPLETE are paid; REFUNDED, FAILED, PENDING, PENDING_APPROVAL are not collected revenue
+- totalMode EXACT | LOWER_BOUND | UNKNOWN tells how reliable totalElements is. Page with page up to offsetLimit, then with cursor = cursors.next
+- For totals and trends use nevent_event_sales_provenance or nevent_analytics_query: amounts of different currencies are never added together
 
 ## Rules
-- from/to (YYYY-MM-DD) are required. Currencies are never added together: omit currency for one block per currency, or pass EUR
+- from/to (YYYY-MM-DD) are required by sales provenance. Currencies are never added together: omit currency for one block per currency, or pass EUR
 - population defaults to SETTLED_SALES. ALL_REPORTED includes refunded purchases: it is not collected revenue
 - Amounts are gross as reported by the source, never net. Missing provenance is reported as coverage / unknown buckets, not as zero
 - Params that do not apply to the chosen view are rejected (param_not_applicable)
 - Scope is the active tenant and its descendants, from the session JWT (nevent_switch_tenant to change)
+`.trim();
+
+const HELP_CONTACTS = `
+# Contacts Tools Guide (personal data: share only what the user asked)
+
+## Tools (read-only; Admin or Owner role)
+- nevent_search_contacts(query) — up to 10 contacts by name, email or phone (partial text, min 2 characters). Gives the user_id
+- nevent_get_contact(user_id, view?, since_days?, activity_query?, kind?, year?, row_key?, snapshot_token?, page?, page_size?) — one contact
+- nevent_fan_stats(view?, rank_by?, order?, min_spent_cents?, max_spent_cents?, min_experiences?, max_experiences?, page?, page_size?) — fan base figures
+
+## nevent_get_contact views
+- profile (default) — contact data, labels, consents (email / SMS / push / WhatsApp), custom fields, purchase totals. Fiscal id, birth date and social handles are never returned
+- purchases — newest first, capped at 50
+- events — events the contact bought tickets for, capped at 50
+- event_activity — history grouped by edition / event with figures; open one row with row_key + snapshot_token from the overview (needs published contact profiles and the feature enabled)
+- attendance — events with ticket, checked in, no-show, upcoming (needs published contact profiles)
+- interactions — email / push / SMS timeline of the last since_days (default 90): totals by type + newest 100
+
+## nevent_fan_stats views
+- overview (default) — total fans, new fans last 30 days vs previous 30, monthly sign-ups of the last 12 months
+- top_fans — ranking by total_spent (EUR cents, state KNOWN / PARTIAL / UNKNOWN) or experiences (needs published contact profiles)
+
+## Rules
+- Scope is the active tenant and its descendants; a contact of another organization is "not found"
+- CONTACT_PROFILES_UNPUBLISHED means the view is not available yet for the organization: do not retry
+- To list or filter whole audiences use segments (nevent_segment_execute), not repeated searches
+`.trim();
+
+const HELP_AUDIENCE = `
+# Audience Tools Guide
+
+## Tools (read-only)
+- nevent_audience_reach(segment_ids?, definitions?, channels?, consent_mode?) — combined reach (UNION, up to 20 segments) and contactability per channel. Sends and saves nothing
+- nevent_list_custom_fields(view?, property_name?, limit?) — definitions (default), usage (fields that hold data + record counts) or values (samples of one field)
+- nevent_list_labels(view?, label_id?, search?, tenant_only?, page?, page_size?) — labels («Carpetas»): list, or users / events / campaigns / segments filed under one label
+
+## Reading nevent_audience_reach
+- unique_total: distinct contacts of the union. eligible: contactable per channel for the consent_mode. eligible_any_channel / ineligible_all_channels: reachable on at least one / none of the channels asked
+- email_exclusions explains why emails are excluded (unsubscribed, invalid, bounced…)
+- consent_mode MARKETING (default) counts only contacts who accept marketing; TRANSACTIONAL counts those reachable for service messages
+
+## Segment spend criteria in another currency
+- A spend criterion (total_spent, edition_spent, average spend) accepts threshold_currency (ISO 4217, e.g. "SAR"): each fan's spend is valued in that currency before comparing with value. Allowed currencies: EUR or the organization's reporting currency (nevent_get_regional_settings)
+- Errors: THRESHOLD_CURRENCY_NOT_APPLICABLE (criterion without an amount), THRESHOLD_CURRENCY_NOT_SUPPORTED (currency not available), THRESHOLD_CURRENCY_NOT_AVAILABLE (not built in this environment)
 `.trim();
 
 const HELP_PAID_MEDIA = `
@@ -447,7 +539,8 @@ Maximum decoded size: 5 MB.
 // ---------------------------------------------------------------------------
 
 type HelpTopic = 'workflows' | 'errors' | 'tenants' | 'analytics' | 'segments' |
-  'campaigns' | 'templates' | 'deliverability' | 'paid_media' | 'short_urls' | 'media' | 'events';
+  'campaigns' | 'templates' | 'deliverability' | 'paid_media' | 'short_urls' | 'media' | 'events' |
+  'contacts' | 'audience';
 
 function getHelpContent(topic?: string): string {
   switch (topic as HelpTopic | undefined) {
@@ -463,6 +556,8 @@ function getHelpContent(topic?: string): string {
     case 'short_urls':    return HELP_SHORT_URLS;
     case 'media':         return HELP_MEDIA;
     case 'events':        return HELP_EVENTS;
+    case 'contacts':      return HELP_CONTACTS;
+    case 'audience':      return HELP_AUDIENCE;
     default:              return HELP_INDEX;
   }
 }
@@ -486,6 +581,8 @@ const HelpSchema = {
       'short_urls',
       'media',
       'events',
+      'contacts',
+      'audience',
     ])
     .optional()
     .describe(

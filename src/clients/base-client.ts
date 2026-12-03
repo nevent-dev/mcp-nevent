@@ -101,6 +101,17 @@ export class BaseClient {
   }
 
   /**
+   * The 401 callback registered on this client (see {@link setOnUnauthorized}), if any.
+   *
+   * Lets a sibling client that talks to another backend with the same session token
+   * (e.g. `ReadApi` → nev-api) reuse the session's refresh logic instead of failing on
+   * the first expired token.
+   */
+  public getOnUnauthorized(): (() => Promise<string | null>) | undefined {
+    return this.onUnauthorized;
+  }
+
+  /**
    * Update the JWT bearer token on this client.
    *
    * Prefer using `SessionClients.rotateJwt()` which keeps both clients in
@@ -346,6 +357,7 @@ export class BaseClient {
     // nev-api returns errors in two formats:
     //   { message: "..." }                                                 — simple
     //   { error: { message: "...", details: "...", code: "...", type: "..." } } — structured
+    //   { errorCode: "...", message: "..." }                               — canonical ApiError envelope
     //
     // We propagate the API-supplied code and type so that callers get the
     // original machine-readable error code (e.g. "segment_not_found") rather
@@ -365,6 +377,7 @@ export class BaseClient {
     const apiCode: string | undefined =
       (nestedError?.code ? String(nestedError.code) : undefined) ??
       (b?.code ? String(b.code) : undefined) ??
+      (b?.errorCode ? String(b.errorCode) : undefined) ??
       (b?.error_code ? String(b.error_code) : undefined);
 
     // Propagate error type from the API when present (e.g. "validation_error")

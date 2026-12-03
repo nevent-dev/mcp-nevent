@@ -3,7 +3,7 @@
  *
  *  1. nevent_list_events             — nev-api GET /events
  *  2. nevent_event_sales_provenance  — nev-data-api event sales provenance
- *                                       (overview / summary / daily / campaigns views)
+ *                                       (overview / summary / daily / campaigns / purchases views)
  *
  * ## Tenant scope
  *
@@ -95,11 +95,16 @@ const VIEW_EXTRA_PARAMS: Record<SalesProvenanceView, readonly string[]> = {
   campaigns: [],
   summary: ['dimension', 'level', 'parent', 'top', 'search'],
   daily: ['dimension', 'top'],
+  purchases: ['dimension', 'level', 'parent', 'key', 'page', 'page_size'],
 };
 
 function invalidRequest(message: string, code: string, param?: string): NeventErrorEnvelope {
   return { error: { type: 'invalid_request', message, code, ...(param ? { param } : {}) } };
 }
+
+/** What to tell the user who wants the whole list of purchases of a group, instead of dumping a CSV in the chat. */
+const PURCHASES_EXPORT_NOTE =
+  'This page holds at most 100 purchases. For the complete list as a file (CSV, up to 50,000 rows) the user can export it from the Nevent admin panel (Contenido > Ventas, the event, Origen de las ventas > Exportar); the assistant does not download files.';
 
 // ---------------------------------------------------------------------------
 // Tool registration
@@ -201,7 +206,7 @@ export function registerEventTools(
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_event_sales_provenance',
-    'Where the ticket sales of ONE event come from (nev-data-api, analytics warehouse). Pick the event with nevent_list_events (TICKETED events), then choose a view. summary (default): sales grouped by dimension — provider, distribution channel, purchase channel, promo code or marketing (UTM source > medium > campaign; drill down with level + parent, copying the group key from the previous response); returns the top groups and an «Otros» bucket. daily: day-by-day series stacked by one dimension (provider | distribution | purchaseChannel | promoCode). campaigns: sales attributed to Nevent campaigns through tracking links. overview: totals, coverage and freshness of each block — read it first to know how much of the data carries provenance. from and to (YYYY-MM-DD, purchase days in tz, default Europe/Madrid) are required. Currencies are never added together: omit currency for one block per currency, or pass EUR. population defaults to SETTLED_SALES (settled sales); ALL_REPORTED includes refunded purchases and is NOT collected revenue. Amounts are the gross reported by the source, never net. Provenance fields can be missing: coverage and «unknown» buckets are part of the answer, do not present them as zero or as organic. The data is a warehouse (lags the sale by the pipeline); the view reports its freshness. Scoped to the active tenant and its descendants by the session JWT. Also known as: origen de las ventas / entradas de un evento (Contenido > Ventas).',
+    'Where the ticket sales of ONE event come from (nev-data-api, analytics warehouse). Pick the event with nevent_list_events (TICKETED events), then choose a view. summary (default): sales grouped by dimension — provider, distribution channel, purchase channel, promo code or marketing (UTM source > medium > campaign; drill down with level + parent, copying the group key from the previous response); returns the top groups and an «Otros» bucket. daily: day-by-day series stacked by one dimension (provider | distribution | purchaseChannel | promoCode). campaigns: sales attributed to Nevent campaigns through tracking links. purchases: the individual purchases behind one summary group (pass its key; same dimension / level / parent as the summary; page starts at 1, max 100 per page; no buyer data; for the whole list as a CSV file the user exports from the admin panel). overview: totals, coverage and freshness of each block — read it first to know how much of the data carries provenance. from and to (YYYY-MM-DD, purchase days in tz, default Europe/Madrid) are required. Currencies are never added together: omit currency for one block per currency, or pass EUR. population defaults to SETTLED_SALES (settled sales); ALL_REPORTED includes refunded purchases and is NOT collected revenue. Amounts are the gross reported by the source, never net. Provenance fields can be missing: coverage and «unknown» buckets are part of the answer, do not present them as zero or as organic. The data is a warehouse (lags the sale by the pipeline); the view reports its freshness. Scoped to the active tenant and its descendants by the session JWT. Also known as: origen de las ventas / entradas de un evento (Contenido > Ventas).',
     EventSalesProvenanceSchema,
     { title: 'Event sales provenance', ...READ_ONLY_ANNOTATIONS_BASE },
     async (params) => {
@@ -214,7 +219,7 @@ export function registerEventTools(
       // Reject params the chosen view ignores, so the model learns instead of reading
       // an answer that silently did not honour its filter.
       const allowed = new Set<string>([...COMMON_PARAMS, ...VIEW_EXTRA_PARAMS[view]]);
-      for (const name of ['tz', 'currency', 'population', 'dimension', 'level', 'parent', 'top', 'search']) {
+      for (const name of ['tz', 'currency', 'population', 'dimension', 'level', 'parent', 'top', 'search', 'key', 'page', 'page_size']) {
         if (values[name] !== undefined && !allowed.has(name)) {
           return err(
             invalidRequest(
@@ -247,7 +252,17 @@ export function registerEventTools(
         }
       }
 
-      if (view === 'summary') {
+      if (view === 'purchases' && params.key === undefined) {
+        return err(
+          invalidRequest(
+            'view "purchases" needs key: the group to open, copied from a previous summary response (use the same dimension, level and parent).',
+            'key_required',
+            'key'
+          )
+        );
+      }
+
+      if (view === 'summary' || view === 'purchases') {
         const marketing = (params.dimension ?? 'marketing') === 'marketing';
         if (!marketing && (params.level !== undefined || params.parent !== undefined)) {
           return err(
@@ -288,8 +303,21 @@ export function registerEventTools(
           if (params.parent !== undefined) query['parent'] = params.parent;
           if (params.search !== undefined) query['search'] = params.search;
         }
+        if (view === 'purchases') {
+          if (params.dimension !== undefined) query['dimension'] = params.dimension;
+          if (params.level !== undefined) query['level'] = params.level;
+          if (params.parent !== undefined) query['parent'] = params.parent;
+          query['key'] = params.key as string;
+          if (params.page !== undefined) query['page'] = params.page;
+          // nev-data-api names the page size `pageSize`.
+          if (params.page_size !== undefined) query['pageSize'] = params.page_size;
+        }
 
         const data = await dataClient.getEventSalesProvenance(params.event_id, view, query);
+        if (view === 'purchases') {
+          // The CSV export (up to 50,000 rows) is never fetched: a file does not belong in a chat answer.
+          return ok({ view, event_id: params.event_id, data, export_note: PURCHASES_EXPORT_NOTE });
+        }
         return ok({ view, event_id: params.event_id, data });
       } catch (caught) {
         return err(toErrorEnvelope(caught));

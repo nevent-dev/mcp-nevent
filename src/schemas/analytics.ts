@@ -230,6 +230,16 @@ const SegmentCriterionSchema = z.object({
   filters: z.record(z.unknown()).optional().describe(
     'Only needed for user_custom_field criterion. Pass { "property_name": "field_name" } to specify which custom field.'
   ),
+  threshold_currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/, 'Must be an ISO 4217 code in capitals, e.g. EUR or SAR')
+    .optional()
+    .describe(
+      'SPEND criteria only (total_spent, edition_spent, average spend): ISO 4217 currency of `value`, e.g. "SAR". ' +
+      'Each fan\'s spend is valued in that currency before it is compared with `value`, and the response metadata says whether any amount was converted. ' +
+      'Omit it (or use "EUR") for euros. The currency must be EUR or the organization\'s reporting currency (nevent_get_regional_settings); ' +
+      'on a criterion without an amount, or with another currency, the API refuses it (THRESHOLD_CURRENCY_NOT_APPLICABLE / _NOT_SUPPORTED).'
+    ),
   modifiers: z.object({
     frequency: z.object({
       count: z.number(),
@@ -293,6 +303,24 @@ export const SegmentDefinitionSchema = z.object({
       'Criteria inside one stanza are OR-combined, so a fan matching ANY of them matches that stanza.'
     ),
 });
+
+// ---------------------------------------------------------------------------
+// Shared: business time zone and reporting currency
+// ---------------------------------------------------------------------------
+
+/** IANA time zone for reports. nev-data-api applies it only when the organization adopted the business time zone. */
+const timeZoneParam = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_+\-]+(\/[A-Za-z0-9_+\-]+){0,2}$/, 'Must be an IANA time zone such as Europe/Madrid')
+  .optional();
+
+/** ISO 4217 reporting currency; nev-data-api re-checks it against the organization's regional context. */
+const reportingCurrencyParam = z
+  .string()
+  .regex(/^[A-Z]{3}$/, 'Must be an ISO 4217 code in capitals, e.g. EUR or SAR')
+  .optional();
 
 // ---------------------------------------------------------------------------
 // Tool 1: nevent_analytics_query
@@ -404,6 +432,21 @@ export const AnalyticsQuerySchema = {
     .string()
     .optional()
     .describe('CTE name to use as source instead of a raw collection — v3.19.0+'),
+  /** Business time zone for day/week/month/hour grouping and for cutting timeRange. */
+  timeZone: timeZoneParam.describe(
+    'IANA time zone (e.g. "Europe/Madrid", "America/Mexico_City") used to cut timeRange and to group days, weeks, months and hours. ' +
+    'Applied only when the organization has adopted its business time zone (see nevent_get_regional_settings, in_use); otherwise the query stays in UTC. Omit for UTC.'
+  ),
+  weekStart: z
+    .enum(['MONDAY', 'SUNDAY'])
+    .optional()
+    .describe('First day of the week when grouping by week with timeZone. Default: the API default.'),
+  /** Reporting currency for the `reporting_amount` metric of `purchases`. */
+  reporting_currency: reportingCurrencyParam.describe(
+    'ISO 4217 reporting currency (e.g. "SAR") to value purchases in. Use the metric field "reporting_amount" of the purchases collection (hundredths). ' +
+    'It only takes effect when it is the organization\'s reporting currency (nevent_get_regional_settings); ' +
+    'then the response metadata.valuation says which currency was applied. Without metadata.valuation the amounts are in EUR. Omit for euros.'
+  ),
   // NOTE: tenant_id is NOT accepted here — nev-data-api resolves tenant from
   // the JWT claim. Use nevent_switch_tenant to change tenant context.
 };
@@ -533,6 +576,14 @@ export const DimensionValuesSchema = {
     .string()
     .optional()
     .describe('Optional search string to filter matching values'),
+  /** One level of an option tree (shop purchase criterion). */
+  level: z
+    .enum(['product', 'variant', 'collection', 'product_type'])
+    .optional()
+    .describe(
+      'Only for the shop-purchase criterion («Compra en tienda»): list one level of its options — product, variant, collection or product_type. ' +
+      'Any other criterion refuses it (LEVEL_NOT_SUPPORTED). Omit for the default list.'
+    ),
 };
 
 // ---------------------------------------------------------------------------
@@ -562,6 +613,16 @@ export const CampaignReportSchema = {
     .min(1)
     .max(12)
     .describe('Calendar month of the report, 1 (January) to 12 (December)'),
+  /** Business time zone to cut the month in. */
+  timeZone: timeZoneParam.describe(
+    'IANA time zone (e.g. "Europe/Madrid") that defines where the month starts and ends. Applied only when the organization adopted its business time zone ' +
+    '(the response says appliedTimeZone; null means it was not applied and UTC was used). Omit for UTC.'
+  ),
+  /** Reporting currency of the money figures. */
+  reporting_currency: reportingCurrencyParam.describe(
+    'ISO 4217 reporting currency (e.g. "SAR") for the money figures. It only takes effect when it is the organization\'s reporting currency ' +
+    '(nevent_get_regional_settings); the response carries valuation {currency, converted…} when applied. Without it the report is in EUR.'
+  ),
   // NOTE: tenant_id is NOT accepted here — nev-data-api resolves the tenant from
   // the bearer JWT (the selected brand when one is selected).
 };
