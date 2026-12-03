@@ -54,6 +54,10 @@ import { registerDeliverabilityTools } from './tools/deliverability.js';
 import { registerCampaignActionTools } from './tools/campaign-actions.js';
 import { registerCampaignMetricsTools } from './tools/campaign-metrics.js';
 import { registerEventTools } from './tools/events.js';
+import { registerEventDetailTool } from './tools/event-detail.js';
+import { registerSalesTools } from './tools/sales.js';
+import { registerContactTools } from './tools/contacts.js';
+import { registerAudienceTools } from './tools/audience.js';
 import { registerCampaignHealthTools } from './tools/campaign-health.js';
 import { registerPaidMediaTools } from './tools/paid-media.js';
 import { registerShortUrlTools } from './tools/short-urls.js';
@@ -271,6 +275,13 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
     // 1.9.0: Events + sales provenance, campaign deliverability + unsubscribes
     registerEventTools(server, dataClient, neventApiUrl);
     registerCampaignHealthTools(server, dataClient, neventApiUrl);
+
+    // Coverage phase 1 (read-only): one event in depth, sales and editions, contacts,
+    // audience reach, custom fields and labels.
+    registerEventDetailTool(server, dataClient, neventApiUrl);
+    registerSalesTools(server, dataClient, neventApiUrl);
+    registerContactTools(server, dataClient, neventApiUrl);
+    registerAudienceTools(server, dataClient, neventApiUrl);
   }
 
   // Sprint 2: MongoDB-backed tools — registered when mongoUri is provided
@@ -320,6 +331,7 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
  *   require neventApiUrl; clone/rename/preview/send-test require TemplateClient.
  * - Deliverability tools (2 tools): Registered when mongoUri is provided.
  * - Campaign actions (2 tools): Registered when neventApiUrl is provided.
+ * - Events + sales + contacts + audience (11 tools): Registered when neventApiUrl is provided.
  * - Paid media tools (11 tools): Registered when paidMediaClient is provided.
  * - Short URL tools (10 tools): Registered when shortUrlClient is provided.
  * - Media library tools (3 tools): Registered when neventApiUrl is provided.

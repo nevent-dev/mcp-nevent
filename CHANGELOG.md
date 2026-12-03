@@ -29,6 +29,16 @@ Behavior changes to know before deploying:
 - An expired, malformed, wrongly signed or wrong-type access token on `POST /` (and `GET`/`DELETE /`) returned HTTP `500`; it now returns `401` with `WWW-Authenticate: Bearer error="invalid_token", ... resource_metadata=...` so clients refresh the token. Genuine server errors stay `500`.
 - `getToolCount`, `/health`, the manifest and the discovery documents reported 63 tools; 64 are registered. Both now share one registration path and a test pins them together. `serverInfo.version` is the package version (was `1.0.0`); server instructions list the 10 short URL tools, `nevent_quote_campaign`, campaign metrics/recipients and the media library.
 
+### Added (API coverage, phase 1: events, sales, contacts, audiences; all read-only)
+- **`nevent_get_event`** (views details, tickets, availability, attendance, abandoned_carts, ratings, lineup, web_traffic, campaign_performance), **`nevent_list_sales`** (list with keyset cursors, or one sale by `purchase_id`), **`nevent_list_editions`**, **`nevent_search_contacts`**, **`nevent_get_contact`** (views profile, purchases, events, event_activity, attendance, interactions), **`nevent_fan_stats`** (overview, top fans), **`nevent_audience_reach`**, **`nevent_list_custom_fields`** and **`nevent_list_labels`**. 64 -> 73 tools. All READ, so they are also exposed in bearer-passthrough and to read-only OAuth clients (bearer-passthrough READ set 47 -> 56).
+- `nevent_event_sales_provenance` view `purchases` (the purchases behind one summary group; the CSV export is never fetched).
+- `nevent_campaign_report` and `nevent_analytics_query`: optional `timeZone` and `reporting_currency` (`reporting_amount` metric). `nevent_dimension_values`: optional `level` for «Compra en tienda». Segment criteria: `threshold_currency` on spend criteria (it was silently dropped by the input schema). `nevent_get_campaign_metrics`: `view` sms_stats, sms_timeline and push_timeline (default `summary` is unchanged).
+- Views that depend on published contact profiles or a feature switch (attendance, abandoned carts, event activity, top fans) return an explanation of the backend code (`CONTACT_PROFILES_UNPUBLISHED`, `ACTIVITY_DISABLED`, `AUTHORITY_CHANGED`...) instead of a bare HTTP status.
+
+### Fixed (phase 1)
+- `nevent_dimension_values` sent the search text as `search`, but nev-data-api reads `search_term`; both are now sent.
+- Upstream error bodies of the form `{ errorCode, message }` (nev-api canonical envelope) keep their code.
+
 ### Added
 - **`nevent_get_regional_settings` (nevent-work#279).** Read-only tool with no input: the reporting currency, time zone, operating country and communication language of the organization the session works in, each with its source (own, inherited, market or platform default), and `in_use` (whether the organization has adopted them, `I18N_TENANT_CONTEXT`). The tenant comes from the session, never from a parameter; the output carries no other organization's id or name. Calls nev-api `GET /tenants/{tenantId}/regional-context` (ADMIN, OWNER, SUPERADMIN; other roles get `forbidden`). Classified READ, so it is also exposed in bearer-passthrough (snapshot 46 → 47 tools).
 

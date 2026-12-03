@@ -39,7 +39,7 @@ describe('tool registry consistency', () => {
     const client = await connectFullSession();
     const { tools } = await client.listTools();
     expect(getToolCount(FULL)).toBe(tools.length);
-    expect(tools.length).toBe(64);
+    expect(tools.length).toBe(73);
     await client.close();
   });
 
@@ -69,6 +69,9 @@ describe('server instructions mention every tool', () => {
     expect(NEVENT_MCP_INSTRUCTIONS).toContain('nevent_quote_campaign');
     expect(NEVENT_MCP_INSTRUCTIONS).toContain('nevent_get_campaign_metrics');
     expect(NEVENT_MCP_INSTRUCTIONS).toContain('Media library (3 tools)');
+    expect(NEVENT_MCP_INSTRUCTIONS).toContain('Contacts (3 tools)');
+    expect(NEVENT_MCP_INSTRUCTIONS).toContain('Audience (3 tools)');
+    expect(NEVENT_MCP_INSTRUCTIONS).toContain('Events (3 tools)');
     await client.close();
   });
 });

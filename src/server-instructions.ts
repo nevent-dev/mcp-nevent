@@ -19,7 +19,10 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 - **Segments (4 tools):** nevent_list_segments | nevent_get_segment | nevent_create_segment | nevent_update_segment
 - **Campaigns (8 tools):** nevent_list_campaigns | nevent_get_campaign | nevent_get_campaign_insights | nevent_get_campaign_metrics | nevent_list_campaign_recipients | nevent_create_campaign | nevent_quote_campaign | nevent_schedule_campaign
 - **Campaign health (2 tools):** nevent_get_campaign_deliverability | nevent_get_campaign_unsubscribes
-- **Events (2 tools):** nevent_list_events | nevent_event_sales_provenance
+- **Events (3 tools):** nevent_list_events | nevent_get_event (details, tickets, availability, attendance, abandoned carts, ratings, lineup, web traffic, campaign performance) | nevent_event_sales_provenance
+- **Sales and editions (2 tools):** nevent_list_sales | nevent_list_editions
+- **Contacts (3 tools):** nevent_search_contacts | nevent_get_contact (profile, purchases, events, event activity, attendance, interactions) | nevent_fan_stats (totals, top fans)
+- **Audience (3 tools):** nevent_audience_reach | nevent_list_custom_fields | nevent_list_labels
 - **Templates (8 tools):** nevent_list_templates | nevent_get_template | nevent_create_template | nevent_update_template | nevent_clone_template | nevent_rename_template | nevent_preview_template | nevent_send_test_template
 - **Deliverability (2 tools):** nevent_get_sending_profile | nevent_get_suppressions_summary
 - **Paid Media (11 tools):** nevent_paid_ads_status | nevent_paid_ads_health | nevent_list_paid_campaigns | nevent_get_paid_campaign_insights | nevent_paid_attribution | nevent_list_paid_ad_groups | nevent_get_paid_ad_group_comparative_stats | nevent_get_paid_ad_group_targeting | nevent_list_paid_ads | nevent_get_paid_ad_creative | nevent_get_paid_ad_group_insights
@@ -32,7 +35,8 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 ## Admin-panel names → tools (users speak these, ES or EN)
 - **Magic links / Enlaces mágicos** (also: enlace corto, short link, tracking link) → nevent_create_short_url, nevent_list_short_urls; per-user ("personalizados") → nevent_create_bulk_user_short_urls
 - **Campañas / Mis campañas** (envíos, newsletters) → campaigns tools · **Plantillas** → templates tools · **Segmentos** (audiencias) → segments tools
-- **Analytics**, **Paid Ads**, **Experiencias/Eventos/Ventas**, **Biblioteca de medias** → analytics, paid media, events, media tools
+- **Fans / Contactos** (Audiencia) → nevent_search_contacts, nevent_get_contact, nevent_fan_stats · **Ventas** (Contenido) → nevent_list_sales · **Ediciones** → nevent_list_editions · **Carpetas / Etiquetas** → nevent_list_labels · **Campos personalizados** → nevent_list_custom_fields
+- **Analytics**, **Paid Ads**, **Experiencias/Eventos**, **Biblioteca de medias** → analytics, paid media, events, media tools
 - Tools that create or change data need the Admin or Owner role in the organization. Just call them; never tell the user to "activate a mode".
 
 ## Common workflows
@@ -47,6 +51,10 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 9. **"Why did this campaign bounce or lose subscribers?"** → nevent_get_campaign_deliverability / nevent_get_campaign_unsubscribes
 10. **"How much will this send cost / who will receive it?"** → nevent_create_campaign (draft) → nevent_quote_campaign (cost + audience, sends nothing) → show the quote to the user → nevent_schedule_campaign only after the user confirms
 11. **"Send this campaign as another of our senders"** → nevent_get_sending_profile (senders: selectable ones and the default) → nevent_create_campaign(sender_identity_id=...); without sender_identity_id the campaign uses the default sender
+12. **"Tell me about this event / how is it selling?"** → nevent_list_events → nevent_get_event(view=details | tickets | availability | attendance | abandoned_carts | ratings | lineup | web_traffic | campaign_performance)
+13. **"Find a customer and what they bought"** → nevent_search_contacts → nevent_get_contact(view=profile | purchases | events | event_activity | attendance | interactions); a specific sale → nevent_list_sales(search or purchase_id)
+14. **"How many people will this reach, by channel?"** → nevent_list_segments → nevent_audience_reach(segment_ids, channels) before nevent_create_campaign
+15. **"Who are our best fans?"** → nevent_fan_stats(view=top_fans, rank_by=total_spent | experiences)
 
 ## MANDATORY: Analytics query rules
 - ALWAYS call nevent_analytics_table_schema BEFORE querying to discover exact field names. NEVER guess.
@@ -70,6 +78,7 @@ export const NEVENT_MCP_INSTRUCTIONS = `
 - \`rate_limit_exceeded\`: back off, retry later. retryAfter seconds may be in the message.
 - \`operation_not_permitted\`: the server administrator disabled that kind of operation server-wide; it is NOT about the user's role. Do not ask the user to change anything on their account.
 - \`not_found\`: resource missing OR feature gate for paid media endpoints.
+- \`CONTACT_PROFILES_UNPUBLISHED\` (attendance, abandoned carts, top fans, event activity): the organization's contact profiles are not published yet — a Nevent data step, not the user's role. Do not retry; use another view.
 
 ## Token economy
 Responses can be large. Prefer filtered/paginated queries over broad ones.
