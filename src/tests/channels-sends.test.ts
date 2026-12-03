@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { API, routedFetch, setupChannels, parse, errorOf, status, tokenOf, previewThenConfirm } from './helpers/coverage-harness.js';
+import { API, routedFetch, setupChannels, parse, errorOf, status, tokenOf, previewThenConfirm, TEST_SESSION_JWT } from './helpers/coverage-harness.js';
 import { resetConfirmationKeyForTests, idempotencyKeyFromToken, CONFIRMATION_TTL_MS } from '../tools/confirmation-token.js';
 
 vi.mock('../config/operation-mode.js', async (importOriginal) => {
@@ -66,7 +66,7 @@ describe('nevent_send_push', () => {
     const post = calls.find((c) => c.method === 'POST')!;
     expect(post.body).toEqual({ pushTitle: 'Puertas abiertas', message: push.message, pushDeeplink: '/tickets' });
     expect(post.headers['Idempotency-Key']).toMatch(/^mcp-[0-9a-f]{32}$/);
-    expect(post.headers['Authorization']).toBe('Bearer test-jwt');
+    expect(post.headers['Authorization']).toBe(`Bearer ${TEST_SESSION_JWT}`);
     expect(out).toMatchObject({ done: true, campaign_id: 'camp9', recipients: 12840, status: 'QUEUED' });
   });
 
@@ -258,7 +258,7 @@ describe('preview confirmation token (push, SMS resend)', () => {
     const { impl } = routedFetch(sendRoutes());
     const { server } = setupChannels(impl);
     const error = errorOf(await server.invoke('nevent_send_push', push));
-    expect(error.message).toMatch(/confirmed=true and confirmation_token="v1\.[0-9a-z]+\.[A-Za-z0-9_-]{43}"/);
+    expect(error.message).toMatch(/confirmed=true and confirmation_token="v1\.[0-9a-z]+\.[A-Za-z0-9_-]{43}(\.[0-9a-z]+)?"/);
     expect(error.message).toContain('10 minutes');
   });
 
@@ -300,6 +300,7 @@ describe('preview confirmation token (push, SMS resend)', () => {
     const stale = await server.invoke('nevent_send_push', { ...push, confirmed: true, confirmation_token: token });
     const error = errorOf(stale);
     expect(error.message).toContain('ALL 12841 users');
+    expect(error.message).toContain('la audiencia ha cambiado (12840 → 12841)');
     expect(posts(calls)).toHaveLength(0);
     // the new token works
     const fresh = tokenOf(stale)!;

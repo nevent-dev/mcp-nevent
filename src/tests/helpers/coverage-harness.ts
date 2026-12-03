@@ -145,8 +145,11 @@ export function setupOps(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt') 
   return { server, dataClient };
 }
 
+/** A bearer token with a subject and an organization, as every real session has (the confirmation token binds to them). */
+export const TEST_SESSION_JWT = `h.${Buffer.from(JSON.stringify({ sub: 'user-test', tenantId: 'tenant-xyz' })).toString('base64url')}.s`;
+
 /** Register the phase 3 channel tools on a mock server and stub `fetch`. */
-export function setupChannels(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt') {
+export function setupChannels(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESSION_JWT) {
   const dataClient = new DataClient({ baseUrl: DATA, jwtToken: jwt }, 'tenant-xyz');
   const server = makeMockServer();
   registerWhatsAppTemplateReadTools(server as never, dataClient, API);

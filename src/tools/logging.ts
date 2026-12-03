@@ -295,6 +295,8 @@ const SENSITIVE_KEYS = new Set([
   'refresh_token',
   'authorization',
   'cookie',
+  // Preview confirmation token of the send tools (phase 3): not a credential, but replayable for 10 minutes.
+  'confirmation_token',
 ]);
 
 /**
@@ -351,7 +353,7 @@ function maskPiiDeep(value: unknown, depth: number): unknown {
  * Rules:
  * - Any top-level key whose name matches (case-insensitively) one of:
  *   `jwt`, `token`, `password`, `access_token`, `refresh_token`,
- *   `authorization`, `cookie` — is replaced with `"[REDACTED]"`.
+ *   `authorization`, `cookie`, `confirmation_token` — is replaced with `"[REDACTED]"`.
  * - Nested plain objects are traversed **one level deep**, and the same
  *   key-matching rule is applied to their keys.
  * - Arrays at the top level are cloned element by element. If an element is a

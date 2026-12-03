@@ -211,6 +211,7 @@ export function registerWhatsAppTemplateOpsTools(server: McpServer, dataClient: 
           confirmed: params.confirmed,
           confirmationToken: params.confirmation_token,
         });
+        if (decision.status === 'refused') return err(invalidRequest(decision.message, decision.code));
         if (decision.status === 'preview') {
           return err(
             confirmationRequired(

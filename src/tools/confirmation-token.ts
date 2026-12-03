@@ -23,8 +23,23 @@
  *    set in the production HTTP deployment, shared by every task). With neither (stdio, local), a random
  *    per-process key is used: a token minted by another process is then simply refused and a fresh
  *    preview is shown (fail safe, never fail open).
- *  - The token is never logged (the audit lines carry ids only) and is not a credential: it grants nothing
- *    without the session's own bearer token.
+ *  - The token is never logged (the audit lines carry ids only; `confirmation_token` is redacted in the
+ *    tool-call log) and is not a credential: it grants nothing without the session's own bearer token.
+ *  - Canonical: a token has exactly one valid spelling (issued-at in canonical base36, MAC in canonical
+ *    base64url, optional hint in canonical base36). Anything else is `malformed`, so a string cannot be
+ *    altered into a different string that still validates. The push Idempotency-Key is derived from the
+ *    verified MAC bytes, never from the raw string.
+ *  - Fail closed: without a tenant AND a user (session subject) there is nothing to bind to, so no token is
+ *    issued and nothing is sent ({@link evaluateConfirmation} answers `refused`).
+ *
+ * ## What the token proves, and what it does not
+ *
+ * It proves that a preview of THIS exact action (parameters, audience / counts / template content) was
+ * produced for THIS user and organization in the last 10 minutes and that nothing changed since. It does
+ * NOT prove that the human agreed: the token travels through the model, which can read it from the preview
+ * and send it back without ever showing the preview to the person. The real fix is MCP elicitation (the
+ * server asks the client to prompt the user directly), future work tracked in
+ * docs/mcp-best-practices-review-2026-12.md item 10.
  *
  * @module tools/confirmation-token
  */
@@ -43,6 +58,11 @@ const CLOCK_SKEW_MS = 30_000;
 const TOKEN_VERSION = 'v1';
 const KEY_INFO = 'mcp-nevent/confirmation-token/v1';
 
+/** Minimum length of `MCP_CONFIRMATION_SECRET` to be used. */
+const MIN_DEDICATED_SECRET_LENGTH = 16;
+/** Length below which a derived `MCP_JWT_SECRET` triggers a warning. */
+const MIN_SHARED_SECRET_LENGTH = 32;
+
 let cachedKey: Buffer | undefined;
 
 /** Reset the cached key (tests change the environment between cases). */
@@ -55,7 +75,18 @@ function signingKey(): Buffer {
   if (cachedKey) return cachedKey;
   const dedicated = process.env['MCP_CONFIRMATION_SECRET'];
   const shared = process.env['MCP_JWT_SECRET'];
-  const secret = dedicated && dedicated.length >= 16 ? dedicated : shared && shared.length > 0 ? shared : undefined;
+  const dedicatedUsable = dedicated !== undefined && dedicated.length >= MIN_DEDICATED_SECRET_LENGTH;
+  if (dedicated !== undefined && dedicated !== '' && !dedicatedUsable) {
+    logger.warn(
+      `MCP_CONFIRMATION_SECRET is shorter than ${MIN_DEDICATED_SECRET_LENGTH} characters and is ignored: the confirmation token key falls back to MCP_JWT_SECRET (or a per-process key).`
+    );
+  }
+  const secret = dedicatedUsable ? dedicated : shared && shared.length > 0 ? shared : undefined;
+  if (secret !== undefined && secret === shared && shared.length < MIN_SHARED_SECRET_LENGTH) {
+    logger.warn(
+      `MCP_JWT_SECRET is shorter than ${MIN_SHARED_SECRET_LENGTH} characters and it is the source of the confirmation token key: use a longer secret or set MCP_CONFIRMATION_SECRET.`
+    );
+  }
   if (secret !== undefined) {
     cachedKey = Buffer.from(hkdfSync('sha256', secret, 'mcp-nevent', KEY_INFO, 32));
   } else {
@@ -93,10 +124,21 @@ export interface ConfirmationBinding {
   facts: Record<string, unknown>;
 }
 
-function mac(binding: ConfirmationBinding, issuedAtMs: number): Buffer {
+/**
+ * Optional headline number of the preview (audience size, SMS count), carried in the token and covered by
+ * the MAC so that a refusal can say "was X, now Y". `fact` names the entry of `facts` that holds it.
+ */
+export interface ConfirmationChange {
+  fact: string;
+  /** Sentence for the refusal notice, given the previewed and the current value. */
+  describe: (from: number, to: number) => string;
+}
+
+function mac(binding: ConfirmationBinding, issuedAtMs: number, hint?: number): Buffer {
   const payload = canonicalJson({
     v: TOKEN_VERSION,
     iat: issuedAtMs,
+    ...(hint !== undefined ? { hint } : {}),
     tenant: binding.tenantId,
     sub: binding.subject,
     tool: binding.tool,
@@ -106,13 +148,66 @@ function mac(binding: ConfirmationBinding, issuedAtMs: number): Buffer {
   return createHmac('sha256', signingKey()).update(payload).digest();
 }
 
-/** Mint a token bound to `binding`. */
-export function issueConfirmationToken(binding: ConfirmationBinding, now: number = Date.now()): string {
-  return `${TOKEN_VERSION}.${now.toString(36)}.${mac(binding, now).toString('base64url')}`;
+/** A non-negative safe integer that can be a token hint. */
+function asHint(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * Mint a token bound to `binding`.
+ *
+ * @param hintFact - Name of the numeric entry of `binding.facts` to carry in the token (see {@link ConfirmationChange}).
+ */
+export function issueConfirmationToken(binding: ConfirmationBinding, now: number = Date.now(), hintFact?: string): string {
+  const hint = hintFact !== undefined ? asHint(binding.facts[hintFact]) : undefined;
+  const base = `${TOKEN_VERSION}.${now.toString(36)}.${mac(binding, now, hint).toString('base64url')}`;
+  return hint !== undefined ? `${base}.${hint.toString(36)}` : base;
+}
+
+/** A canonical base36 number: lower-case digits, no leading zeros, a safe integer. `undefined` otherwise. */
+function parseCanonicalBase36(text: string): number | undefined {
+  if (!/^[0-9a-z]+$/.test(text)) return undefined;
+  const value = Number.parseInt(text, 36);
+  return Number.isSafeInteger(value) && value.toString(36) === text ? value : undefined;
+}
+
+/** The parts of a token that has exactly one valid spelling, or `undefined` when the string is not canonical. */
+function parseCanonicalToken(token: string): { issuedAt: number; mac: Buffer; hint?: number } | undefined {
+  const parts = token.split('.');
+  if ((parts.length !== 3 && parts.length !== 4) || parts[0] !== TOKEN_VERSION) return undefined;
+  const issuedAt = parseCanonicalBase36(parts[1]!);
+  if (issuedAt === undefined) return undefined;
+  const encoded = parts[2]!;
+  // 32 bytes = 43 base64url characters; the last one has 2 unused low bits that a decoder silently drops.
+  if (!/^[A-Za-z0-9_-]{43}$/.test(encoded)) return undefined;
+  const bytes = Buffer.from(encoded, 'base64url');
+  if (bytes.length !== 32 || bytes.toString('base64url') !== encoded) return undefined;
+  if (parts.length === 3) return { issuedAt, mac: bytes };
+  const hint = parseCanonicalBase36(parts[3]!);
+  return hint === undefined ? undefined : { issuedAt, mac: bytes, hint };
 }
 
 /** Why a token was not accepted. */
 export type ConfirmationRefusal = 'missing' | 'malformed' | 'expired' | 'mismatch';
+
+/** Result of verifying a token: the verified MAC bytes, or the reason. */
+type Verification =
+  | { refusal: ConfirmationRefusal; hint?: number; issuedAt?: number; given?: Buffer }
+  | { refusal: null; mac: Buffer };
+
+function verify(token: string | undefined, binding: ConfirmationBinding, now: number): Verification {
+  if (token === undefined || token === '') return { refusal: 'missing' };
+  const parsed = parseCanonicalToken(token);
+  if (parsed === undefined) return { refusal: 'malformed' };
+  if (parsed.issuedAt > now + CLOCK_SKEW_MS) return { refusal: 'malformed' };
+  const expected = mac(binding, parsed.issuedAt, parsed.hint);
+  // Compare the MAC first: a forged issued-at must not be told apart from a wrong token.
+  if (!timingSafeEqual(parsed.mac, expected)) {
+    return { refusal: 'mismatch', issuedAt: parsed.issuedAt, given: parsed.mac, ...(parsed.hint !== undefined ? { hint: parsed.hint } : {}) };
+  }
+  if (now - parsed.issuedAt > CONFIRMATION_TTL_MS) return { refusal: 'expired' };
+  return { refusal: null, mac: expected };
+}
 
 /**
  * Check `token` against the CURRENT binding.
@@ -120,18 +215,7 @@ export type ConfirmationRefusal = 'missing' | 'malformed' | 'expired' | 'mismatc
  * @returns `null` when it is valid, otherwise the reason.
  */
 export function checkConfirmationToken(token: string | undefined, binding: ConfirmationBinding, now: number = Date.now()): ConfirmationRefusal | null {
-  if (token === undefined || token === '') return 'missing';
-  const parts = token.split('.');
-  if (parts.length !== 3 || parts[0] !== TOKEN_VERSION) return 'malformed';
-  const issuedAt = Number.parseInt(parts[1]!, 36);
-  if (!Number.isFinite(issuedAt) || !/^[A-Za-z0-9_-]{43}$/.test(parts[2]!)) return 'malformed';
-  if (issuedAt > now + CLOCK_SKEW_MS) return 'malformed';
-  const given = Buffer.from(parts[2]!, 'base64url');
-  const expected = mac(binding, issuedAt);
-  // Compare the MAC first: a forged issued-at must not be told apart from a wrong token.
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return 'mismatch';
-  if (now - issuedAt > CONFIRMATION_TTL_MS) return 'expired';
-  return null;
+  return verify(token, binding, now).refusal;
 }
 
 /** Unverified `sub` / `tenantId` claims of the session's own bearer token (only used to bind the MAC, never to authorise). */
@@ -160,8 +244,9 @@ export function confirmationIdentity(dataClient: DataClient): { tenantId: string
 
 /** Outcome of {@link evaluateConfirmation}. */
 export type ConfirmationDecision =
-  | { status: 'execute'; token: string }
-  | { status: 'preview'; token: string; notice?: string };
+  | { status: 'execute'; token: string; idempotencyKey: string }
+  | { status: 'preview'; token: string; notice?: string }
+  | { status: 'refused'; code: string; message: string };
 
 const REFUSAL_NOTICE: Record<ConfirmationRefusal, string> = {
   missing: 'confirmed=true was sent without a confirmation_token from a preview, so the user may not have seen this exact action.',
@@ -171,12 +256,35 @@ const REFUSAL_NOTICE: Record<ConfirmationRefusal, string> = {
     'The confirmation_token does not match: the parameters, the audience / counts / template content read now, the user or the tool differ from the preview the user agreed to (or the preview came from another server process).',
 };
 
+/** Idempotency key derived from the verified MAC bytes: the same canonical token always yields the same key. */
+function idempotencyKeyFromMac(macBytes: Buffer): string {
+  return `mcp-${createHash('sha256').update(macBytes).digest('hex').slice(0, 32)}`;
+}
+
+/**
+ * Notice for a token that did not match. When the only difference from the preview is the headline number
+ * (the MAC verifies with the previewed value substituted for the current one), say so with both values.
+ */
+function mismatchNotice(verification: Extract<Verification, { refusal: ConfirmationRefusal }>, binding: ConfirmationBinding, change: ConfirmationChange | undefined): string {
+  if (change !== undefined && verification.hint !== undefined && verification.issuedAt !== undefined && verification.given !== undefined) {
+    const current = asHint(binding.facts[change.fact]);
+    if (current !== undefined && current !== verification.hint) {
+      const previewed = mac({ ...binding, facts: { ...binding.facts, [change.fact]: verification.hint } }, verification.issuedAt, verification.hint);
+      if (timingSafeEqual(previewed, verification.given)) {
+        return `NOT SENT: ${change.describe(verification.hint, current)} since the preview the user agreed to. Show the user the new preview and ask again.`;
+      }
+    }
+  }
+  return REFUSAL_NOTICE.mismatch;
+}
+
 /**
  * Decide whether an action may run.
  *
+ *  - without a tenant AND a user to bind to the answer is `refused` (fail closed, preview included);
  *  - without `confirmed: true` it is a preview: a fresh token over the current facts is returned;
- *  - with `confirmed: true` the token must be present, fresh and match the CURRENT parameters and facts,
- *    otherwise the answer is again a preview (with the reason) and a new token for what is true now.
+ *  - with `confirmed: true` the token must be present, canonical, fresh and match the CURRENT parameters and
+ *    facts, otherwise the answer is again a preview (with the reason) and a new token for what is true now.
  */
 export function evaluateConfirmation(input: {
   dataClient: DataClient;
@@ -185,16 +293,36 @@ export function evaluateConfirmation(input: {
   facts: Record<string, unknown>;
   confirmed: boolean | undefined;
   confirmationToken: string | undefined;
+  /** Headline number to carry in the token so a changed audience / count is reported as "X -> Y". */
+  change?: ConfirmationChange;
 }): ConfirmationDecision {
   const identity = confirmationIdentity(input.dataClient);
+  if (identity.tenantId === '' || identity.subject === '') {
+    return {
+      status: 'refused',
+      code: 'confirmation_identity_unavailable',
+      message:
+        'NOTHING WAS SENT. The organization or the user of this session could not be identified, so the action cannot be bound to a confirmation. Sign in again (or switch to an organization) and retry.',
+    };
+  }
   const binding: ConfirmationBinding = { ...identity, tool: input.tool, params: input.params, facts: input.facts };
-  if (input.confirmed !== true) return { status: 'preview', token: issueConfirmationToken(binding) };
-  const refusal = checkConfirmationToken(input.confirmationToken, binding);
-  if (refusal === null) return { status: 'execute', token: input.confirmationToken! };
-  return { status: 'preview', token: issueConfirmationToken(binding), notice: REFUSAL_NOTICE[refusal] };
+  const fresh = (): string => issueConfirmationToken(binding, Date.now(), input.change?.fact);
+  if (input.confirmed !== true) return { status: 'preview', token: fresh() };
+  const verification = verify(input.confirmationToken, binding, Date.now());
+  if (verification.refusal === null) {
+    return { status: 'execute', token: input.confirmationToken!, idempotencyKey: idempotencyKeyFromMac(verification.mac) };
+  }
+  const notice = verification.refusal === 'mismatch' ? mismatchNotice(verification, binding, input.change) : REFUSAL_NOTICE[verification.refusal];
+  return { status: 'preview', token: fresh(), notice };
 }
 
-/** Idempotency key derived from the confirmation token: the same token always yields the same key. */
+/**
+ * Idempotency key of a canonical token (same value `evaluateConfirmation` returns on `execute`).
+ * Derived from the decoded MAC bytes, so non-canonical spellings of the same token never reach it:
+ * they throw.
+ */
 export function idempotencyKeyFromToken(token: string): string {
-  return `mcp-${createHash('sha256').update(token).digest('hex').slice(0, 32)}`;
+  const parsed = parseCanonicalToken(token);
+  if (parsed === undefined) throw new Error('Not a canonical confirmation token');
+  return idempotencyKeyFromMac(parsed.mac);
 }

@@ -43,7 +43,7 @@ import { WriteApi } from '../clients/write-api.js';
 import { ok, err, checkMode } from './helpers.js';
 import { explainError, invalidRequest, asRecord } from './read-support.js';
 import { writeAnnotations, confirmationRequired, auditAction, projectCampaign, unknownOutcomeError } from './ops-support.js';
-import { evaluateConfirmation, idempotencyKeyFromToken } from './confirmation-token.js';
+import { evaluateConfirmation } from './confirmation-token.js';
 import { projectPushPreview, projectSmsResendPreview } from './channel-projections.js';
 import {
   SendPushSchema,
@@ -109,7 +109,9 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
           facts: { audience, app: preview['app'] },
           confirmed: params.confirmed,
           confirmationToken: params.confirmation_token,
+          change: { fact: 'audience', describe: (from, to) => `la audiencia ha cambiado (${from} → ${to})` },
         });
+        if (decision.status === 'refused') return err(invalidRequest(decision.message, decision.code));
         if (decision.status === 'preview') {
           return err(
             confirmationRequired(
@@ -140,11 +142,11 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
           ...(params.external_url !== undefined ? { pushExternalUrl: params.external_url } : {}),
         };
         // nev-api requires the key and replays the first answer for a repeated key with the same body. The key
-        // comes from the confirmation token, so a retry of the same confirmed call reuses it (a model retrying
+        // comes from the verified MAC of the confirmation token, so a retry of the same confirmed call reuses it (a model retrying
         // after a client timeout cannot send a second broadcast).
         let accepted: Record<string, unknown>;
         try {
-          const result = await api.nevApi('POST', '/campaigns/push-broadcasts', body, undefined, { 'Idempotency-Key': idempotencyKeyFromToken(decision.token) });
+          const result = await api.nevApi('POST', '/campaigns/push-broadcasts', body, undefined, { 'Idempotency-Key': decision.idempotencyKey });
           accepted = asRecord(result.data);
         } catch (sendFailure) {
           const unknown = unknownOutcomeError(sendFailure, 'The push notification', 'nevent_get_campaign_metrics / nevent_preview_channel_send (last broadcast)');
@@ -204,7 +206,9 @@ export function registerChannelSendTools(server: McpServer, dataClient: DataClie
           facts: { campaign_status: status, target: params.target, count },
           confirmed: params.confirmed,
           confirmationToken: params.confirmation_token,
+          change: { fact: 'count', describe: (from, to) => `el recuento de SMS a reenviar ha cambiado (${from} → ${to})` },
         });
+        if (decision.status === 'refused') return err(invalidRequest(decision.message, decision.code));
         if (decision.status === 'preview') {
           return err(
             confirmationRequired(
