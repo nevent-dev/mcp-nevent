@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (behaviour)
+- **Sessions expire on inactivity, and an unknown session answers 404.** OAuth sessions used to be closed 30 minutes after creation even while in use; now `lastActivity` is refreshed on every request and the TTL (`MCP_SESSION_IDLE_TTL_MINUTES`, default 30) counts idle time. A request with an unknown or expired `Mcp-Session-Id` (after a deploy or restart, too) now returns HTTP `404` with JSON-RPC error `-32001` (was `400`) so MCP clients re-initialise instead of showing a broken connector; a non-`initialize` request with no session id stays `400`. Anonymous discovery sessions follow the same rule (idle 5 minutes).
+- **Origin validation and CORS.** A request with an `Origin` header that is not allowlisted gets `403`. Default allowlist: claude.ai, claude.com, chatgpt.com, chat.openai.com, the server's own origin, and localhost outside production; override with `MCP_ALLOWED_ORIGINS`. Requests without `Origin` (server-to-server) are unaffected. CORS no longer answers `*` (it reflects the allowed origin); `/.well-known/*` metadata stays open. `Mcp-Protocol-Version` is now an allowed request header.
+- **Per-user write limit in OAuth sessions.** `MCP_OAUTH_WRITES_PER_HOUR` (default 60, `0` disables) bounds WRITE/DELETE tool calls per user and organization per hour; the error tells the model nothing ran, not to loop, and how long to wait. Read tools are never limited. The limit message of the bearer-passthrough limiter is reworded the same way.
+- **Tool responses are capped at 25,000 characters** (`MCP_MAX_RESPONSE_CHARS`, `0` disables) with a `[TRUNCATED ...]` note that says how much was omitted and how to get the rest. `nevent_get_template` and `nevent_get_campaign` use a 200,000 character cap because they return one whole document.
+- **Login page is in Spanish by default**, English when `Accept-Language` prefers it. Same fields and flow.
+
+### Added (quick wins)
+- `response_format` (`concise` | `detailed`, default `detailed`) on `nevent_get_template` and `nevent_get_campaign`: `concise` omits HTML/MJML/email body and tracked links and reports their sizes.
+- Every tool now declares an explicit `idempotentHint` and a top-level `title` (`annotations.title` is kept); `serverInfo` carries `title`, `websiteUrl` and icons.
+
+### Fixed
+- `getToolCount`, `/health`, the manifest and the discovery documents reported 63 tools; 64 are registered. Both now share one registration path and a test pins them together. `serverInfo.version` is the package version (was `1.0.0`); server instructions list the 10 short URL tools, `nevent_quote_campaign`, campaign metrics/recipients and the media library.
+
 ### Added
 - **`nevent_get_regional_settings` (nevent-work#279).** Read-only tool with no input: the reporting currency, time zone, operating country and communication language of the organization the session works in, each with its source (own, inherited, market or platform default), and `in_use` (whether the organization has adopted them, `I18N_TENANT_CONTEXT`). The tenant comes from the session, never from a parameter; the output carries no other organization's id or name. Calls nev-api `GET /tenants/{tenantId}/regional-context` (ADMIN, OWNER, SUPERADMIN; other roles get `forbidden`). Classified READ, so it is also exposed in bearer-passthrough (snapshot 46 → 47 tools).
 
