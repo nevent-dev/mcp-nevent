@@ -8,10 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed (behaviour)
+Behavior changes to know before deploying:
+- Browser `Origin`s outside the allowlist are rejected with `403` in production, including `/token`, `/register` and `/revoke`. MCP Inspector served from `localhost` no longer works against production; add the origin to `MCP_ALLOWED_ORIGINS` to allow it. Requests without `Origin` and `/.well-known/*` discovery metadata (CORS `*`) are unaffected.
+- A request with an unknown or expired `Mcp-Session-Id` returns `404` (JSON-RPC `-32001`) instead of `400`.
+- Sessions expire after 30 idle minutes (`MCP_SESSION_IDLE_TTL_MINUTES`) instead of 30 minutes after creation; a session with an open response (SSE stream, running tool call) is never reaped while it is open.
+- OAuth sessions are limited to 60 write (WRITE/DELETE) tool calls per user per hour (`MCP_OAUTH_WRITES_PER_HOUR`, `0` disables).
+- Tool responses are truncated at 80,000 characters (`MCP_MAX_RESPONSE_CHARS`, `0` disables); `nevent_get_template` and `nevent_get_campaign` allow 200,000.
+
 - **Sessions expire on inactivity, and an unknown session answers 404.** OAuth sessions used to be closed 30 minutes after creation even while in use; now `lastActivity` is refreshed on every request and the TTL (`MCP_SESSION_IDLE_TTL_MINUTES`, default 30) counts idle time. A request with an unknown or expired `Mcp-Session-Id` (after a deploy or restart, too) now returns HTTP `404` with JSON-RPC error `-32001` (was `400`) so MCP clients re-initialise instead of showing a broken connector; a non-`initialize` request with no session id stays `400`. Anonymous discovery sessions follow the same rule (idle 5 minutes).
-- **Origin validation and CORS.** A request with an `Origin` header that is not allowlisted gets `403`. Default allowlist: claude.ai, claude.com, chatgpt.com, chat.openai.com, the server's own origin, and localhost outside production; override with `MCP_ALLOWED_ORIGINS`. Requests without `Origin` (server-to-server) are unaffected. CORS no longer answers `*` (it reflects the allowed origin); `/.well-known/*` metadata stays open. `Mcp-Protocol-Version` is now an allowed request header.
+- **Origin validation and CORS.** A request with an `Origin` header that is not allowlisted gets `403`. Default allowlist: claude.ai, claude.com, chatgpt.com, chat.openai.com, the server's own origin, and localhost outside production; override with `MCP_ALLOWED_ORIGINS`. Requests without `Origin` (server-to-server) are unaffected. CORS no longer answers `*` (it reflects the allowed origin); `/.well-known/*` metadata stays open (`Access-Control-Allow-Origin: *`). `Mcp-Protocol-Version` is now an allowed request header.
 - **Per-user write limit in OAuth sessions.** `MCP_OAUTH_WRITES_PER_HOUR` (default 60, `0` disables) bounds WRITE/DELETE tool calls per user and organization per hour; the error tells the model nothing ran, not to loop, and how long to wait. Read tools are never limited. The limit message of the bearer-passthrough limiter is reworded the same way.
-- **Tool responses are capped at 25,000 characters** (`MCP_MAX_RESPONSE_CHARS`, `0` disables) with a `[TRUNCATED ...]` note that says how much was omitted and how to get the rest. `nevent_get_template` and `nevent_get_campaign` use a 200,000 character cap because they return one whole document.
+- **Tool responses are capped at 80,000 characters (~20k tokens)** (`MCP_MAX_RESPONSE_CHARS`, `0` disables) with a `[TRUNCATED ...]` note that says how much was omitted and how to get the rest. `nevent_get_template` and `nevent_get_campaign` use a 200,000 character cap because they return one whole document.
 - **Login page is in Spanish by default**, English when `Accept-Language` prefers it. Same fields and flow.
 
 ### Added (quick wins)
