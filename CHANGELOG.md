@@ -35,6 +35,13 @@ Behavior changes to know before deploying:
 - `nevent_campaign_report` and `nevent_analytics_query`: optional `timeZone` and `reporting_currency` (`reporting_amount` metric). `nevent_dimension_values`: optional `level` for «Compra en tienda». Segment criteria: `threshold_currency` on spend criteria (it was silently dropped by the input schema). `nevent_get_campaign_metrics`: `view` sms_stats, sms_timeline and push_timeline (default `summary` is unchanged).
 - Views that depend on published contact profiles or a feature switch (attendance, abandoned carts, event activity, top fans) return an explanation of the backend code (`CONTACT_PROFILES_UNPUBLISHED`, `ACTIVITY_DISABLED`, `AUTHORITY_CHANGED`...) instead of a bare HTTP status.
 
+### Security (phase 1: personal data)
+- **Audit log.** The `params` stored in `mcp_tool_calls` now have the free-text search of `nevent_search_contacts` (`query`), `nevent_get_contact` (`activity_query`), `nevent_list_sales` and `nevent_list_labels` (`search`) replaced by `[REDACTED]`, and e-mail addresses and phone numbers masked (`[email]`, `[phone]`) inside any string of any tool. Ids, dates and uuids are kept.
+- **Allow-list projections** for every view that passed backend documents through: contact interactions (no recipient address), fan attendance, event activity, fan stats and ranking metadata, event attendance, abandoned carts, rating statistics, lineup (no publisher), web traffic (no GA4 property id), campaign performance (no `decidedBy` / evidence). A field the backend adds later is not returned until it is listed. List shapes are unchanged.
+- Sale detail no longer returns the ticket `code`. Rating free text is clipped to 300 characters.
+- `nevent_list_custom_fields` view `values` returns at most 20 sample values (was up to the backend's limit), each clipped to 80 characters, and the description says they are shown.
+- nev-api reads of the new tools refresh an expired access token once and retry, like the other session clients (they failed on the first 401).
+
 ### Fixed (phase 1)
 - `nevent_dimension_values` sent the search text as `search`, but nev-data-api reads `search_term`; both are now sent.
 - Upstream error bodies of the form `{ errorCode, message }` (nev-api canonical envelope) keep their code.

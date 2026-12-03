@@ -40,6 +40,7 @@ import {
   type CustomFieldView,
   type LabelView,
 } from '../schemas/audience.js';
+import { projectCustomFieldValues, CUSTOM_FIELD_SAMPLE_CAP } from './read-projections.js';
 import type { NeventErrorEnvelope } from '../types/common.js';
 
 const MAX_CUSTOM_FIELDS = 200;
@@ -174,7 +175,7 @@ export function registerAudienceTools(server: McpServer, dataClient: DataClient,
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_list_custom_fields',
-    'Custom fields of the active organization — the extra data it keeps on each contact (favourite genre, shirt size…). definitions (default): the fields defined, with name, description, type (TEXT, NUMBER, DATE, BOOLEAN, LIST, SELECT) and validators. usage: the fields that actually hold data, with how many contact records have each. values: sample values of ONE field (property_name, limit up to 50). A property_name from here goes in a segment criterion user_custom_field as filters.property_name (see nevent_segmentation_criteria and nevent_dimension_values). Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: campos personalizados, propiedades de contacto (Ajustes > Campos personalizados).',
+    'Custom fields of the active organization — the extra data it keeps on each contact (favourite genre, shirt size…). definitions (default): the fields defined, with name, description, type (TEXT, NUMBER, DATE, BOOLEAN, LIST, SELECT) and validators. usage: the fields that actually hold data, with how many contact records have each. values: sample values of ONE field (property_name; up to ' + CUSTOM_FIELD_SAMPLE_CAP + ' values, each clipped to 80 characters; they are what contacts typed into that admin-defined field, so they can be personal data: share only what the user asked). A property_name from here goes in a segment criterion user_custom_field as filters.property_name (see nevent_segmentation_criteria and nevent_dimension_values). Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: campos personalizados, propiedades de contacto (Ajustes > Campos personalizados).',
     ListCustomFieldsSchema,
     { title: 'List custom fields', ...READ_ONLY_ANNOTATIONS },
     async (params) => {
@@ -227,7 +228,7 @@ export function registerAudienceTools(server: McpServer, dataClient: DataClient,
             )
           );
         }
-        return ok({ view, field: raw['field'] });
+        return ok({ view, field: projectCustomFieldValues(raw['field']) });
       } catch (caught) {
         return err(explainError(caught));
       }

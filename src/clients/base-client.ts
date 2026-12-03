@@ -101,6 +101,17 @@ export class BaseClient {
   }
 
   /**
+   * The 401 callback registered on this client (see {@link setOnUnauthorized}), if any.
+   *
+   * Lets a sibling client that talks to another backend with the same session token
+   * (e.g. `ReadApi` → nev-api) reuse the session's refresh logic instead of failing on
+   * the first expired token.
+   */
+  public getOnUnauthorized(): (() => Promise<string | null>) | undefined {
+    return this.onUnauthorized;
+  }
+
+  /**
    * Update the JWT bearer token on this client.
    *
    * Prefer using `SessionClients.rotateJwt()` which keeps both clients in

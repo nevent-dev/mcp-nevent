@@ -148,7 +148,7 @@ export function projectSaleDetail(raw: unknown): Record<string, unknown> {
   out['event'] = pick(record['event'], ['id', 'name', 'date', 'venue', 'city']);
   out['provider'] = pick(record['provider'], ['id', 'name', 'type']);
   out['tickets'] = capList(asArray(record['tickets']), DETAIL_LIST_CAP, (t) =>
-    pick(t, ['id', 'code', 'experienceName', 'price', 'status'])
+    pick(t, ['id', 'experienceName', 'price', 'status'])
   );
   out['items'] = capList(asArray(record['items']), DETAIL_LIST_CAP, (i) =>
     pick(i, ['id', 'name', 'quantity', 'unitPrice', 'totalPrice'])

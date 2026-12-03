@@ -57,10 +57,15 @@ export class ReadApi {
         code: 'missing_token',
       });
     }
+    // Same refresh callback as the session's other clients: an expired access token is
+    // refreshed once (rotating the token of every client) and the request retried.
+    // The callback is read per call: SessionClients wires it after the tools are registered.
+    const onUnauthorized = this.dataClient.getOnUnauthorized();
     const client = new BaseClient({
       baseUrl: this.neventApiUrl,
       jwtToken: token,
       timeoutMs: TIMEOUTS.LONG_MS,
+      ...(onUnauthorized ? { onUnauthorized } : {}),
     });
     return client.get<unknown>(path, params);
   }

@@ -182,13 +182,16 @@ describe('nevent_get_event: lineup', () => {
 describe('nevent_get_event: GA4 traffic and campaign performance', () => {
   it('passes from/to to the GA4 traffic endpoint', async () => {
     const { impl, calls } = routedFetch({
-      [`GET ${API}/api/web-analytics/ga4/events/${EVENT_ID}/traffic`]: { sessions: 120 },
+      [`GET ${API}/api/web-analytics/ga4/events/${EVENT_ID}/traffic`]: {
+        status: 'OK',
+        pageSessions: { status: 'OK', sessions: 120 },
+      },
     });
     const { server } = setupCoverage(impl);
     const data = parse(await server.invoke(TOOL, { event_id: EVENT_ID, view: 'web_traffic', from: '2026-06-01', to: '2026-06-30' }))['data'];
     expect(calls[0]!.url.searchParams.get('from')).toBe('2026-06-01');
     expect(calls[0]!.url.searchParams.get('to')).toBe('2026-06-30');
-    expect(data).toEqual({ sessions: 120 });
+    expect(data).toMatchObject({ status: 'OK', pageSessions: { status: 'OK', sessions: 120 } });
   });
 
   it('reads campaign performance and relays a 409 from an unusable GA4 connection as an error', async () => {

@@ -43,6 +43,16 @@ import {
   clip,
   capList,
 } from './read-support.js';
+import {
+  projectEventAttendance,
+  projectAbandonedCarts,
+  projectRatingStats,
+  projectRating,
+  projectLineup,
+  projectMusicProfile,
+  projectWebTraffic,
+  projectCampaignPerformance,
+} from './read-projections.js';
 import { GetEventSchema, type EventView } from '../schemas/events.js';
 
 /** Params that only some views accept; any other view rejects them. */
@@ -83,8 +93,6 @@ const TICKET_TYPE_FIELDS = [
 ] as const;
 
 const AVAILABILITY_FIELDS = ['id', 'available', 'sellDate', 'sellEndDate', 'fanSellDate', 'lowStock', 'externalSale'] as const;
-
-const RATING_FIELDS = ['ticketTypeName', 'rating', 'ratingDetail', 'ratedAt', 'userId', 'userName'] as const;
 
 // ---------------------------------------------------------------------------
 // Projections
@@ -144,16 +152,16 @@ async function readRatings(
   page: number,
   size: number
 ): Promise<Record<string, unknown>> {
-  const base = `/events/admin/events/${eventId}/ratings`;
+  const base = `/events/admin/events/${encodeURIComponent(eventId)}/ratings`;
   const [stats, ratings] = await Promise.all([
     api.nevApi(`${base}/stats`),
     api.nevApi(base, { page, size }),
   ]);
   const paged = asRecord(ratings);
   return {
-    stats,
+    stats: projectRatingStats(stats),
     ratings: {
-      items: asArray(ratings).map((r) => pick(r, RATING_FIELDS)),
+      items: asArray(ratings).map(projectRating),
       page: typeof paged['number'] === 'number' ? paged['number'] : page,
       page_size: size,
       totalElements: paged['totalElements'],
@@ -169,16 +177,9 @@ async function readLineup(api: ReadApi, eventId: string): Promise<Record<string,
   ]);
   // The lineup is the point of the view; the music profile is a complement and may be absent.
   if (lineup.status === 'rejected') throw lineup.reason;
-  const profile = music.status === 'fulfilled' ? asRecord(music.value) : undefined;
   return {
-    lineup: lineup.value,
-    music_profile: profile
-      ? {
-          performers: capList(asArray(profile['performers']), 50, (p) => p).items,
-          genres: profile['genres'],
-          genreTags: profile['genreTags'],
-        }
-      : null,
+    lineup: projectLineup(lineup.value),
+    music_profile: music.status === 'fulfilled' ? projectMusicProfile(music.value) : null,
     ...(music.status === 'rejected' ? { music_profile_unavailable: true } : {}),
   };
 }
@@ -189,33 +190,34 @@ async function readView(
   view: EventView,
   params: { from?: string | undefined; to?: string | undefined; page?: number | undefined; page_size?: number | undefined }
 ): Promise<unknown> {
+  const id = encodeURIComponent(eventId);
   const range: ReadParams = {};
   if (params.from !== undefined) range['from'] = params.from;
   if (params.to !== undefined) range['to'] = params.to;
 
   switch (view) {
     case 'details':
-      return projectEventDetails(await api.nevApi(`/events/${eventId}`));
+      return projectEventDetails(await api.nevApi(`/events/${id}`));
     case 'tickets':
-      return capList(asArray(await api.nevApi(`/events/${eventId}/tickets/types`)), MAX_TICKET_TYPES, projectTicketType);
+      return capList(asArray(await api.nevApi(`/events/${id}/tickets/types`)), MAX_TICKET_TYPES, projectTicketType);
     case 'availability':
       return capList(
-        asArray(await api.nevApi(`/events/${eventId}/availability`)),
+        asArray(await api.nevApi(`/events/${id}/availability`)),
         MAX_TICKET_TYPES,
         (a) => pick(a, AVAILABILITY_FIELDS)
       );
     case 'attendance':
-      return api.dataApi(`/events/${eventId}/attendance`);
+      return projectEventAttendance(await api.dataApi(`/events/${id}/attendance`));
     case 'abandoned_carts':
-      return api.dataApi(`/events/${eventId}/carts`);
+      return projectAbandonedCarts(await api.dataApi(`/events/${id}/carts`));
     case 'ratings':
       return readRatings(api, eventId, params.page ?? 0, params.page_size ?? 20);
     case 'lineup':
-      return readLineup(api, eventId);
+      return readLineup(api, id);
     case 'web_traffic':
-      return api.nevApi(`/api/web-analytics/ga4/events/${eventId}/traffic`, range);
+      return projectWebTraffic(await api.nevApi(`/api/web-analytics/ga4/events/${id}/traffic`, range));
     case 'campaign_performance':
-      return api.nevApi(`/api/campaign-event-links/events/${eventId}/performance`, range);
+      return projectCampaignPerformance(await api.nevApi(`/api/campaign-event-links/events/${id}/performance`, range));
   }
 }
 

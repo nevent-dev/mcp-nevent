@@ -96,9 +96,9 @@ describe('nevent_list_sales', () => {
     const out = parse(await server.invoke('nevent_list_sales', { purchase_id: 'p1' })) as Json;
     expect(calls[0]!.url.pathname).toBe('/purchases/admin/p1');
     expect(out.purchase.buyer).toEqual({ id: 'u1', email: 'a@x.com', firstName: 'Ana', lastName: 'G', phone: '+34' });
-    expect(out.purchase.tickets.items[0]).toEqual({ id: 't1', code: 'C', price: 25, status: 'VALID' });
+    expect(out.purchase.tickets.items[0]).toEqual({ id: 't1', price: 25, status: 'VALID' });
     const text = JSON.stringify(out);
-    for (const secret of ['pi_secret', 'Calle 1', 'private', 'free text']) expect(text).not.toContain(secret);
+    for (const secret of ['pi_secret', 'Calle 1', 'private', 'free text', '"code"']) expect(text).not.toContain(secret);
   });
 
   it('rejects purchase_id combined with filters, and inverted ranges', async () => {

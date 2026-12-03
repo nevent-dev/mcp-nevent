@@ -1,6 +1,8 @@
 /**
- * Contact (fan) read tools (READ). Contacts are personal data: every projection is an allow-list,
- * pages are small, and nothing here is ever written to logs.
+ * Contact (fan) read tools (READ). Contacts are personal data: every projection is an allow-list
+ * and pages are small. Results are never logged by this module; the tool-call audit log stores the
+ * request params with the free-text search params (`query`, `activity_query`) redacted and e-mails
+ * and phones masked (see `redactSensitiveFields` in tools/logging.ts).
  *
  *  1. nevent_search_contacts — nev-api GET /users/search (autocomplete, max 10)
  *  2. nevent_get_contact     — one contact, by view:
@@ -43,6 +45,15 @@ import {
   pick,
   capList,
 } from './read-support.js';
+import {
+  projectInteraction,
+  projectFanAttendance,
+  projectFanStats,
+  projectFansMetadata,
+  projectMetricsAsOf,
+  projectActivityOverview,
+  projectActivityRowDetail,
+} from './read-projections.js';
 import {
   SearchContactsSchema,
   GetContactSchema,
@@ -207,10 +218,12 @@ async function readActivity(
     if (params.activity_query !== undefined || params.kind !== undefined || params.year !== undefined) {
       throw new MissingParam('row_key', 'activity_query, kind and year filter the overview; they do not apply with row_key.');
     }
-    return api.nevApi(`${base}/rows/${encodeURIComponent(params.row_key)}`, {
-      ...paging,
-      snapshotToken: params.snapshot_token,
-    });
+    return projectActivityRowDetail(
+      await api.nevApi(`${base}/rows/${encodeURIComponent(params.row_key)}`, {
+        ...paging,
+        snapshotToken: params.snapshot_token,
+      })
+    );
   }
   if (params.snapshot_token !== undefined) {
     throw new MissingParam('snapshot_token', 'snapshot_token only applies together with row_key.');
@@ -219,7 +232,7 @@ async function readActivity(
   if (params.activity_query !== undefined) query['q'] = params.activity_query;
   if (params.kind !== undefined) query['kind'] = params.kind;
   if (params.year !== undefined) query['year'] = params.year;
-  return api.nevApi(base, query);
+  return projectActivityOverview(await api.nevApi(base, query));
 }
 
 /** A parameter combination the view cannot honour; surfaced as `invalid_request`. */
@@ -243,8 +256,8 @@ async function readInteractions(api: ReadApi, userId: string, sinceDays: number)
     since_days: sinceDays,
     total: rows.length,
     by_type: byType,
-    // Newest first, as the backend returns them. Rows carry the recipient's address: only the newest are listed.
-    interactions: rows.slice(0, INTERACTIONS_CAP),
+    // Newest first, as the backend returns them. Only the newest are listed, without the recipient's address.
+    interactions: rows.slice(0, INTERACTIONS_CAP).map(projectInteraction),
     truncated: rows.length > INTERACTIONS_CAP,
   };
 }
@@ -318,7 +331,7 @@ export function registerContactTools(server: McpServer, dataClient: DataClient, 
             data = await readActivity(api, id, params);
             break;
           case 'attendance':
-            data = await api.dataApi(`/fan-attendance/${id}`);
+            data = projectFanAttendance(await api.dataApi(`/fan-attendance/${id}`));
             break;
           case 'interactions':
             data = await readInteractions(api, params.user_id, params.since_days ?? DEFAULT_INTERACTIONS_DAYS);
@@ -372,7 +385,7 @@ export function registerContactTools(server: McpServer, dataClient: DataClient, 
 
       try {
         if (view === 'overview') {
-          return ok({ view, data: await api.nevApi('/users/fan-stats') });
+          return ok({ view, data: projectFanStats(await api.nevApi('/users/fan-stats')) });
         }
 
         const size = params.page_size ?? TOP_FANS_DEFAULT_SIZE;
@@ -398,8 +411,8 @@ export function registerContactTools(server: McpServer, dataClient: DataClient, 
             page_size: size,
             totalElements: paged['totalElements'],
             totalPages: paged['totalPages'],
-            metricsAsOf: paged['metricsAsOf'],
-            metadata: paged['metadata'],
+            metricsAsOf: projectMetricsAsOf(paged['metricsAsOf']),
+            metadata: projectFansMetadata(paged['metadata']),
             note: TOP_FANS_NOTE,
           },
         });
