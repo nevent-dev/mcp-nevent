@@ -13,9 +13,15 @@
  *
  * ## Design
  *
- *  - Stateless: `v1.<issued-at base36>.<HMAC-SHA256 base64url>`. Nothing is kept in memory, so it does not
- *    matter which task / process receives the preview and which one the execution (sessions are in memory
- *    and may live on any task).
+ *  - Stateless verification: `v1.<issued-at base36>.<HMAC-SHA256 base64url>`. Verifying a token needs no
+ *    memory, so it does not matter which task / process receives the preview and which one the execution
+ *    (sessions are in memory and may live on any task). The phase 3 and phase 4 tools rely on that alone: their
+ *    facts change on execution (audience size, SMS count, template content), so a replay is refused by the facts.
+ *  - Single use, best effort (phase 5 tools only): a token is also CLAIMED when the action starts
+ *    ({@link claimConfirmationToken}), in a bounded map per process. A replay of the same confirmed call on the
+ *    same process is refused (`confirmation_already_used`); one that reaches another task is not detected there,
+ *    which is why it is a second barrier, never the only one: the facts still change for actions that change
+ *    state. The map holds {@link MAX_USED_TOKENS} entries at most (oldest evicted first) and entries expire with the TTL.
  *  - The MAC covers: tenant, user (session subject), tool name, canonical parameters, the preview facts and
  *    the issued-at. Changing any of them, or using the token from another user / tenant / tool, fails.
  *  - TTL: {@link CONFIRMATION_TTL_MS} (10 minutes), checked against the issued-at inside the token.
@@ -326,3 +332,48 @@ export function idempotencyKeyFromToken(token: string): string {
   if (parsed === undefined) throw new Error('Not a canonical confirmation token');
   return idempotencyKeyFromMac(parsed.mac);
 }
+
+// ---------------------------------------------------------------------------
+// Single use (best effort, per process; phase 5 tools)
+// ---------------------------------------------------------------------------
+
+/** Most used tokens remembered at once; past it the oldest claim is forgotten (it is a replay guard, not a ledger). */
+export const MAX_USED_TOKENS = 10_000;
+
+/** Tokens already used by an action in this process, with the instant they stop being valid anyway (insertion order = oldest first). */
+const usedTokens = new Map<string, number>();
+
+/** Forget the used tokens (tests). */
+export function resetUsedConfirmationTokensForTests(): void {
+  usedTokens.clear();
+}
+
+/** Number of tokens currently remembered (tests). */
+export function usedConfirmationTokenCountForTests(): number {
+  return usedTokens.size;
+}
+
+/**
+ * Claim a verified token for ONE execution. Returns `false` when this process already executed an action
+ * with it (a replay of the same confirmed call within the 10 minutes would otherwise repeat an action
+ * whose facts do not change, such as a reply). Best effort: the memory is per process, so a replay that
+ * reaches another task is not detected there; actions with a state that changes on execution (balance,
+ * audience size, link state) are protected by their facts as well.
+ *
+ * @param token - The token of a decision with `status: 'execute'`.
+ */
+export function claimConfirmationToken(token: string, now: number = Date.now()): boolean {
+  for (const [key, expiresAt] of usedTokens) if (expiresAt <= now) usedTokens.delete(key);
+  if (usedTokens.has(token)) return false;
+  while (usedTokens.size >= MAX_USED_TOKENS) {
+    const oldest = usedTokens.keys().next();
+    if (oldest.done) break;
+    usedTokens.delete(oldest.value);
+  }
+  usedTokens.set(token, now + CONFIRMATION_TTL_MS + CLOCK_SKEW_MS);
+  return true;
+}
+
+/** The refusal an action answers when its token was already used. */
+export const TOKEN_ALREADY_USED_MESSAGE =
+  'Este código ya se usó. Un intento anterior puede haberse completado: comprueba antes de volver a empezar.';

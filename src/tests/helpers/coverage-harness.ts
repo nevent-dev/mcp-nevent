@@ -29,6 +29,16 @@ import { registerRegistrationOpsTools } from '../../tools/registrations-ops.js';
 import { registerAiAnalyticsTools } from '../../tools/ai-analytics.js';
 import { registerAppActivityTool } from '../../tools/app-activity.js';
 import { registerExportTool } from '../../tools/data-export.js';
+import { registerInboxReadTools } from '../../tools/inbox-read.js';
+import { registerInboxOpsTools } from '../../tools/inbox-ops.js';
+import { registerChatbotMetricsTool } from '../../tools/chatbot-metrics.js';
+import { registerLoyaltyReadTool } from '../../tools/loyalty-read.js';
+import { registerEngagementTools } from '../../tools/engagement.js';
+import { registerTenantSettingsTools } from '../../tools/tenant-settings.js';
+import { registerIntegrationStatusTool } from '../../tools/integration-status.js';
+import { registerPaidMediaExtraTools } from '../../tools/paid-media-extra.js';
+import { registerShortUrlOpsTools } from '../../tools/short-urls-ops.js';
+import { ShortUrlClient } from '../../clients/short-url-client.js';
 
 export const API = 'https://api.nevent.es';
 export const DATA = 'https://data.nevent.es';
@@ -177,6 +187,23 @@ export function setupAi(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESSION_
   registerAiAnalyticsTools(server as never, dataClient, API);
   registerAppActivityTool(server as never, dataClient, API);
   registerExportTool(server as never, dataClient, API);
+  vi.stubGlobal('fetch', fetchImpl);
+  return { server, dataClient };
+}
+
+/** Register the phase 5 tools on a mock server and stub `fetch`. */
+export function setupPhase5(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESSION_JWT, maskPersonalData = false) {
+  const dataClient = new DataClient({ baseUrl: DATA, jwtToken: jwt }, 'tenant-xyz');
+  const server = makeMockServer(maskPersonalData);
+  registerInboxReadTools(server as never, dataClient, API);
+  registerInboxOpsTools(server as never, dataClient, API);
+  registerChatbotMetricsTool(server as never, dataClient, API);
+  registerLoyaltyReadTool(server as never, dataClient, API);
+  registerEngagementTools(server as never, dataClient, API);
+  registerTenantSettingsTools(server as never, dataClient, API);
+  registerIntegrationStatusTool(server as never, dataClient, API);
+  registerPaidMediaExtraTools(server as never, dataClient, API);
+  registerShortUrlOpsTools(server as never, new ShortUrlClient({ baseUrl: API, jwtToken: jwt }), dataClient);
   vi.stubGlobal('fetch', fetchImpl);
   return { server, dataClient };
 }

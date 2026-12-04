@@ -34,6 +34,10 @@ const IDEMPOTENT_WRITES: ReadonlySet<string> = new Set([
   // Phase 2: set the same values again and nothing changes (consents, personal data, assistant content).
   'nevent_update_contact',
   'nevent_update_event_assistant_content',
+  // Phase 5: recomputing the stored counters, setting the same regional values or the same complement flag again changes nothing.
+  'nevent_reconcile_short_url',
+  'nevent_update_regional_settings',
+  'nevent_event_complement',
 ]);
 
 /**

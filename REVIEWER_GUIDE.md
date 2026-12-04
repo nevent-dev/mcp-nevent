@@ -81,8 +81,8 @@ The reviewer account has `STANDARD` operation mode, which allows creating segmen
 ## Operation modes available
 
 - `READ_ONLY` (default for new connections) — only data retrieval
-- `STANDARD` (reviewer account) — adds create/update of segments, templates, labels, contact edits, coupons, event assistant content, WhatsApp template drafts and approve / reject of landing registrations
-- `FULL` — adds everything that sends, cancels or publishes (campaign sending and actions, event publish / hide / pause sales, invitations, ticket resend / assign, push to the whole app, SMS resend, sending a WhatsApp template to Meta); not exposed to reviewer account. Each of those asks for an explicit `confirmed` from the user before it changes anything
+- `STANDARD` (reviewer account) — adds create/update of segments, templates, labels, contact edits, coupons, event assistant content, WhatsApp template drafts and approve / reject of landing registrations, regional settings, event complements and Magic Link click reconciliation
+- `FULL` — adds everything that sends, cancels or publishes (campaign sending and actions, event publish / hide / pause sales, invitations, ticket resend / assign, push to the whole app, SMS resend, sending a WhatsApp template to Meta, replying to a conversation of the inbox, replying to or hiding an Instagram comment, taking a Magic Link offline); not exposed to reviewer account. Each of those asks for an explicit `confirmed` from the user before it changes anything
 
 ## Privacy and data handling
 
@@ -99,6 +99,6 @@ The reviewer account has `STANDARD` operation mode, which allows creating segmen
 
 ## Reference
 
-- Full tool inventory: <https://help.nevent.ai/en/nevent-ai/developers/tools/> (104 tools)
+- Full tool inventory: <https://help.nevent.ai/en/nevent-ai/developers/tools/> (124 tools)
 - npm package: https://www.npmjs.com/package/mcp-nevent
 - MCP Registry entry: io.github.nevent-dev/mcp-nevent

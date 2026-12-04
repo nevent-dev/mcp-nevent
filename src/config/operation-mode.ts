@@ -177,6 +177,32 @@ export const TOOL_OPERATIONS: Readonly<Record<string, OperationType>> = Object.f
   // WRITE, not READ: each call stores a spreadsheet with personal data in S3 and writes an audit row. Excluded from
   // bearer-passthrough and read-only clients. Not in BEARER_WRITE_ALLOWLIST_HUMAN.
   nevent_export: 'WRITE',
+  // Coverage phase 5 — inbox, chatbot, loyalty, integrations, paid media, short URLs. Same rule: strictest thing each tool can do.
+  //  - DELETE: it answers real people (inbox reply, takeover, Instagram reply / private reply / hide), or takes a live link offline. Mandatory preview + confirmation token. FULL mode only. None is in BEARER_WRITE_ALLOWLIST_HUMAN.
+  //  - WRITE:  regional settings (with token), event complement, click-count reconciliation.
+  nevent_reply_conversation: 'DELETE',
+  nevent_moderate_instagram_comment: 'DELETE',
+  nevent_delete_short_url: 'DELETE',
+  nevent_update_regional_settings: 'WRITE',
+  nevent_event_complement: 'WRITE',
+  nevent_reconcile_short_url: 'WRITE',
+  // Read-only. Hidden from the support bot and read-only clients: the inbox and Instagram comments (what fans wrote).
+  // The other reads that touch people (chatbot conversations, loyalty accounts, challenge participants, merch buyers,
+  // wallet movements) refuse those views for restricted sessions by themselves (shouldMaskPersonalData) and keep the aggregates.
+  nevent_list_inbox_threads: 'READ',
+  nevent_instagram_comments: 'READ',
+  nevent_chatbot_metrics: 'READ',
+  nevent_loyalty: 'READ',
+  nevent_challenge_stats: 'READ',
+  nevent_merch_sales: 'READ',
+  nevent_game_overview: 'READ',
+  nevent_wallet_movements: 'READ',
+  nevent_integration_status: 'READ',
+  nevent_paid_roas: 'READ',
+  nevent_paid_audiences: 'READ',
+  nevent_paid_organic: 'READ',
+  nevent_get_paid_ad_insights: 'READ',
+  nevent_short_url_health: 'READ',
 
   // Sprint 2: Template tools (read from MongoDB)
   nevent_list_templates: 'READ',

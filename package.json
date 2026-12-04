@@ -2,7 +2,7 @@
   "name": "mcp-nevent",
   "mcpName": "io.github.nevent-dev/mcp-nevent",
   "version": "1.8.2",
-  "description": "Official Nevent MCP server. Talk to your live-events CRM (campaigns, analytics, paid ads, segments, events, sales, contacts, coupons, invitations, WhatsApp templates, push and SMS, newsletters, AI analytics, short URLs, media library) in Claude and ChatGPT. 104 tools across 21 categories with OAuth 2.1 and stdio transports.",
+  "description": "Official Nevent MCP server. Talk to your live-events CRM (campaigns, analytics, paid ads, segments, events, sales, contacts, coupons, invitations, WhatsApp templates, push and SMS, newsletters, AI analytics, inbox, loyalty, integrations, short URLs, media library) in Claude and ChatGPT. 126 tools across 28 categories with OAuth 2.1 and stdio transports.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

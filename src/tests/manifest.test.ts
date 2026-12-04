@@ -195,10 +195,10 @@ describe('getToolCount — dynamic tool count', () => {
       hasPaidMediaClient: true,
       hasShortUrlClient: true,
     });
-    expect(withShortUrl - withoutShortUrl).toBe(10);
+    expect(withShortUrl - withoutShortUrl).toBe(13);
   });
 
-  it('full config returns exactly 104 tools (current tool set)', () => {
+  it('full config returns exactly 124 tools (current tool set)', () => {
     // This test is intentionally concrete: it pins the expected count so that
     // future tool additions are visible in CI. When new tools are added, update
     // this number and the description in package.json together.
@@ -208,7 +208,7 @@ describe('getToolCount — dynamic tool count', () => {
       hasPaidMediaClient: true,
       hasShortUrlClient: true,
     });
-    expect(count).toBe(104);
+    expect(count).toBe(124);
   });
 
   it('manifest tools_count matches getToolCount(full)', () => {

@@ -86,7 +86,7 @@ describe('classification and annotations', () => {
 
   it('descriptions are not instructions to the model about secrets, and the money-moving tools stay out', async () => {
     const tools = (await client.listTools()).tools;
-    expect(tools.some((t) => /wallet|cashless|balance|admin_invitation/.test(t.name))).toBe(false);
+    expect(tools.some((t) => /wallet(?!_movements$)|cashless|balance|admin_invitation/.test(t.name))).toBe(false);
     for (const name of Object.keys(PHASE3)) {
       expect(tools.find((t) => t.name === name)!.description!.length, name).toBeLessThan(2600);
     }
