@@ -82,6 +82,7 @@ import { registerEngagementTools } from './tools/engagement.js';
 import { registerTenantSettingsTools } from './tools/tenant-settings.js';
 import { registerIntegrationStatusTool } from './tools/integration-status.js';
 import { registerPaidMediaExtraTools } from './tools/paid-media-extra.js';
+import { registerPaidMediaSyncTool } from './tools/paid-media-sync.js';
 import { registerShortUrlOpsTools } from './tools/short-urls-ops.js';
 import { registerCampaignHealthTools } from './tools/campaign-health.js';
 import { registerPaidMediaTools } from './tools/paid-media.js';
@@ -345,7 +346,7 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
     // Coverage phase 5: inbox and Instagram comments (reads, and the replies / moderation that reach real people),
     // chatbot metrics, loyalty, challenges / merch / game / wallet movements, integration status, the organization's
     // regional settings and event complements, and the paid media reads the existing ones do not cover (ROAS,
-    // audiences, organic, ad insights). Deferred: loyalty points adjustment and the ad audience upload (see the coverage doc).
+    // audiences, organic, ad insights) and the ad audience upload (DELETE class). Deferred: loyalty points adjustment (see the coverage doc).
     registerInboxReadTools(server, dataClient, neventApiUrl);
     registerInboxOpsTools(server, dataClient, neventApiUrl);
     registerChatbotMetricsTool(server, dataClient, neventApiUrl);
@@ -354,6 +355,7 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
     registerTenantSettingsTools(server, dataClient, neventApiUrl);
     registerIntegrationStatusTool(server, dataClient, neventApiUrl);
     registerPaidMediaExtraTools(server, dataClient, neventApiUrl);
+    registerPaidMediaSyncTool(server, dataClient, neventApiUrl);
   }
 
   // Sprint 2: MongoDB-backed tools — registered when mongoUri is provided

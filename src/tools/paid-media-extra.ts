@@ -6,7 +6,7 @@
  *  3. nevent_paid_organic         — READ: organic Facebook page data
  *  4. nevent_get_paid_ad_insights — READ: daily insights of one ad (the existing tools stop at campaign and ad group level)
  *
- * The audience upload (`nevent_sync_ad_audience`) is deferred: nev-api's eligibility is fail-open (see the coverage doc).
+ *  5. nevent_sync_ad_audience     — DELETE: segment upload to Meta / Google / TikTok (in `paid-media-sync.ts`; nev-api's eligibility still uploads contacts unsubscribed from e-mail, see the coverage doc)
  *
  * ## Verified against nev-api origin/development (AdsController, class gate ADMIN/OWNER/SUPERADMIN + MODULE_ATTRIBUTION, tenant from the JWT)
  *

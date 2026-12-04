@@ -24,6 +24,7 @@ import { API, routedFetch, setupPhase5, errorOf } from './helpers/coverage-harne
 const PHASE5: Readonly<Record<string, readonly [OperationType, boolean, boolean]>> = {
   nevent_reply_conversation: ['DELETE', true, true],
   nevent_moderate_instagram_comment: ['DELETE', true, true],
+  nevent_sync_ad_audience: ['DELETE', true, true],
   nevent_delete_short_url: ['DELETE', true, true],
   nevent_update_regional_settings: ['WRITE', true, false],
   nevent_event_complement: ['WRITE', false, false],
@@ -47,10 +48,10 @@ const PHASE5: Readonly<Record<string, readonly [OperationType, boolean, boolean]
 const RESTRICTED_READS = ['nevent_list_inbox_threads', 'nevent_instagram_comments', 'nevent_wallet_movements'];
 const READS = Object.entries(PHASE5).filter(([, v]) => v[0] === 'READ').map(([k]) => k);
 const WRITES = Object.entries(PHASE5).filter(([, v]) => v[0] !== 'READ').map(([k]) => k);
-/** DELETE class: they reach real people or take a live link offline. */
+/** DELETE class: they reach real people, send customer data to a third party or take a live link offline. */
 const DELETES = Object.entries(PHASE5).filter(([, v]) => v[0] === 'DELETE').map(([k]) => k);
 /** Tools that use the preview + confirmation token. */
-const TOKENED = ['nevent_reply_conversation', 'nevent_moderate_instagram_comment', 'nevent_delete_short_url', 'nevent_update_regional_settings'];
+const TOKENED = ['nevent_reply_conversation', 'nevent_moderate_instagram_comment', 'nevent_sync_ad_audience', 'nevent_delete_short_url', 'nevent_update_regional_settings'];
 
 let client: Client;
 
@@ -145,6 +146,8 @@ describe('input validation (before any backend call)', () => {
       ['nevent_update_regional_settings', { reporting_currency: 'euro' }],
       ['nevent_event_complement', { event_id: 'x', complement: true }],
       ['nevent_integration_status', { view: 'secrets' }],
+      ['nevent_sync_ad_audience', { provider: 'linkedin', segment_id: 's1' }],
+      ['nevent_sync_ad_audience', { provider: 'meta', segment_id: '../x' }],
       ['nevent_paid_roas', { from: '2026/11/01' }],
       ['nevent_delete_short_url', { id: 'not-hex' }],
       ['nevent_reconcile_short_url', { parent_short_code: 'ab' }],
@@ -234,9 +237,9 @@ describe('who can see the tools', () => {
 });
 
 describe('deferred tools stay out', () => {
-  it('the ad audience upload and the loyalty points adjustment are not registered, classified or documented as available', async () => {
+  it('the loyalty points adjustment and the Instagram comment deletion are not registered, classified or documented as available', async () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
-    for (const gone of ['nevent_sync_ad_audience', 'nevent_adjust_loyalty_points', 'nevent_delete_instagram_comment']) {
+    for (const gone of ['nevent_adjust_loyalty_points', 'nevent_delete_instagram_comment']) {
       expect(names, gone).not.toContain(gone);
       expect(TOOL_OPERATIONS[gone], gone).toBeUndefined();
       expect(NEVENT_MCP_INSTRUCTIONS, gone).not.toContain(gone);
@@ -244,18 +247,51 @@ describe('deferred tools stay out', () => {
   });
 });
 
+describe('nevent_sync_ad_audience safeguards', () => {
+  const NAME = 'nevent_sync_ad_audience';
+
+  it('is DELETE class (FULL mode only), destructive and open world, and never in the bearer write allow-list', async () => {
+    expect(TOOL_OPERATIONS[NAME]).toBe('DELETE');
+    expect(BEARER_WRITE_ALLOWLIST_HUMAN.has(NAME)).toBe(false);
+    const tool = (await client.listTools()).tools.find((t) => t.name === NAME)!;
+    expect(tool.annotations).toMatchObject({ destructiveHint: true, openWorldHint: true, readOnlyHint: false });
+  });
+
+  it('is excluded from bearer-passthrough (flag off, HUMAN and SERVICE) and from read-only OAuth clients', () => {
+    expect(isToolAllowedInBearerPassthrough(NAME)).toBe(false);
+    for (const principal of ['HUMAN', 'SERVICE'] as const) {
+      for (const mode of ['off', 'human'] as const) expect(isToolAllowedForSession(NAME, { principalType: principal }, mode), `${principal}/${mode}`).toBe(false);
+    }
+    expect(isToolAllowedForReadOnlyClient(NAME)).toBe(false);
+  });
+
+  it('the description states the warning and asks the model to show it before confirming', async () => {
+    const description = (await client.listTools()).tools.find((t) => t.name === NAME)!.description ?? '';
+    for (const phrase of ['PERSONAL DATA', 'CANNOT recall', 'UNSUBSCRIBED FROM E-MAIL ARE STILL UPLOADED', 'RE-SYNCED AUTOMATICALLY', 'lawful basis', 'MUST show them this warning', 'FIRST call without confirmed']) {
+      expect(description, phrase).toContain(phrase);
+    }
+  });
+
+  it('the source reads the segment with the user token, claims the token once and audits without personal data', () => {
+    const source = readFileSync(new URL('../tools/paid-media-sync.ts', import.meta.url), 'utf-8');
+    expect(source).toContain('claimConfirmationToken(');
+    expect(source).toContain("nevApiGet(`/segments/");
+    expect(source).toMatch(/auditAction\('nevent_sync_ad_audience', \{ provider: params\.provider, segmentId: params\.segment_id, contacts: size \}\)/);
+  });
+});
+
 describe('confirmation is mandatory', () => {
   it('the tools that reach people, take links offline or change settings use the preview token', () => {
     const dir = new URL('../tools/', import.meta.url);
-    const files = ['inbox-ops.ts', 'short-urls-ops.ts', 'tenant-settings.ts'];
+    const files = ['inbox-ops.ts', 'paid-media-sync.ts', 'short-urls-ops.ts', 'tenant-settings.ts'];
     const sources = files.map((f) => readFileSync(new URL(f, dir), 'utf-8')).join('\n');
     for (const name of TOKENED) expect(sources, name).toContain(`'${name}'`);
-    expect((sources.match(/evaluateConfirmation\(/g) ?? []).length).toBeGreaterThanOrEqual(4);
+    expect((sources.match(/evaluateConfirmation\(/g) ?? []).length).toBeGreaterThanOrEqual(5);
   });
 
   it('an instruction to the user: the preview of every DELETE tool says it cannot be recalled or reversed where that is true', async () => {
     const tools = (await client.listTools()).tools;
-    for (const name of ['nevent_reply_conversation', 'nevent_moderate_instagram_comment', 'nevent_delete_short_url']) {
+    for (const name of ['nevent_reply_conversation', 'nevent_moderate_instagram_comment', 'nevent_sync_ad_audience', 'nevent_delete_short_url']) {
       expect(tools.find((t) => t.name === name)!.description, name).toMatch(/two-step|FIRST call without confirmed/);
     }
   });
@@ -273,6 +309,7 @@ describe('operation-mode guard (real, default READ_ONLY)', () => {
     for (const [name, args] of [
       ['nevent_reply_conversation', { action: 'reply', conversation_id: 'c1', text: 'x', confirmed: true }],
       ['nevent_moderate_instagram_comment', { action: 'hide', comment_id: 'c1', confirmed: true }],
+      ['nevent_sync_ad_audience', { provider: 'meta', segment_id: 's1', confirmed: true }],
       ['nevent_delete_short_url', { id: 'a'.repeat(24), confirmed: true }],
       ['nevent_update_regional_settings', { time_zone: 'Europe/Madrid', confirmed: true }],
       ['nevent_event_complement', { event_id: 'a'.repeat(24), complement: true, confirmed: true }],
@@ -303,7 +340,7 @@ describe('the tools exist in a session without paid media client but with nev-ap
     const c2 = new Client({ name: 'x', version: '0' });
     await Promise.all([server.connect(s), c2.connect(c)]);
     const names = (await c2.listTools()).tools.map((t) => t.name);
-    for (const n of ['nevent_paid_roas', 'nevent_paid_audiences', 'nevent_paid_organic', 'nevent_get_paid_ad_insights']) expect(names).toContain(n);
+    for (const n of ['nevent_paid_roas', 'nevent_paid_audiences', 'nevent_paid_organic', 'nevent_get_paid_ad_insights', 'nevent_sync_ad_audience']) expect(names).toContain(n);
     expect(API).toBeTruthy();
   });
 });

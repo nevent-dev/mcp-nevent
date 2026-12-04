@@ -37,6 +37,7 @@ import { registerEngagementTools } from '../../tools/engagement.js';
 import { registerTenantSettingsTools } from '../../tools/tenant-settings.js';
 import { registerIntegrationStatusTool } from '../../tools/integration-status.js';
 import { registerPaidMediaExtraTools } from '../../tools/paid-media-extra.js';
+import { registerPaidMediaSyncTool } from '../../tools/paid-media-sync.js';
 import { registerShortUrlOpsTools } from '../../tools/short-urls-ops.js';
 import { ShortUrlClient } from '../../clients/short-url-client.js';
 
@@ -203,6 +204,7 @@ export function setupPhase5(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESS
   registerTenantSettingsTools(server as never, dataClient, API);
   registerIntegrationStatusTool(server as never, dataClient, API);
   registerPaidMediaExtraTools(server as never, dataClient, API);
+  registerPaidMediaSyncTool(server as never, dataClient, API);
   registerShortUrlOpsTools(server as never, new ShortUrlClient({ baseUrl: API, jwtToken: jwt }), dataClient);
   vi.stubGlobal('fetch', fetchImpl);
   return { server, dataClient };
