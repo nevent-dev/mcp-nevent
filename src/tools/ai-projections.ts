@@ -17,7 +17,7 @@ export function num(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   if (typeof value === 'string') {
     // A decimal comma ('21,30%') is read as a point.
-    const parsed = Number.parseFloat(value.replace('%', '').replace(',', '.').trim());
+    const parsed = Number.parseFloat(value.replace(/%/g, '').replace(/,/g, '.').trim());
     return Number.isFinite(parsed) ? parsed : undefined;
   }
   return undefined;
