@@ -179,7 +179,7 @@ nevent_sending_setup(view=campaign_options) for the blockers per sender → neve
 nevent_best_send_time(view=breakdown) for the open rate per hour and per day (chart them); nevent_campaign_benchmark(view=pulse, campaign_id) for one campaign against the average and the platform. A confidence of 0 in the recommendation means there was no data: say it is a default.
 
 ## 29. "Give me the attendees as an Excel"
-nevent_export(kind=attendants, event_id) WITHOUT confirmed → it says the file will hold personal data → only after the user's yes repeat with confirmed=true → give the link (valid 10 minutes) to the user; never open it.
+nevent_export(kind=attendants, event_id) WITHOUT confirmed → it says the file will hold personal data → only after the user's yes repeat with confirmed=true and the confirmation_token of the preview (it names the event or segment) → give the link (valid 10 minutes) to the user; never open it.
 `.trim();
 
 const HELP_ERRORS = `
@@ -563,7 +563,7 @@ All of them need the Admin or Owner role and act on the organization of the sess
 - nevent_template_history(template_id, view=versions|analyses|latest_analysis) — saved versions (no HTML) and the stored quality analyses with scores. Running a new analysis is done in the template editor (it spends AI quota)
 - nevent_monthly_report(year, month) — aggregates of the month. GENERATING = being built: ask once more after about a minute. Only for organizations where Nevent enabled it. The PDF cannot be returned: say to download it from the admin panel when has_pdf is true
 - nevent_app_activity(view=summary|realtime, from?, to?, event_id?) — event app usage (max 31 days; a day runs 06:00 to 06:00). coverage.missing_days are not zero, they are not loaded yet. Only organizations with the app connected have data
-- nevent_export(kind=attendants|sales|segment_members, event_id | segment_id, confirmed) — Excel WITH personal data; not available to the support assistant nor to read-only connections. First call without confirmed, user's yes, then confirmed=true; the link lasts 10 minutes. No row count is available
+- nevent_export(kind=attendants|sales|segment_members, event_id | segment_id, confirmed) — Excel WITH personal data; not available to the support assistant nor to read-only connections. First call without confirmed (it names the target and returns a confirmation_token), user's yes, then confirmed=true with that token; the link lasts 10 minutes. No row count is available
 
 ## Charts
 Series are arrays of small objects: by_hour [{hour, open_rate_pct}], by_day, series [{metric, value}], by_severity [{severity, count}], daily_events [{date, events, complete}], hourly_profile [{hour, events, peak_active_users}], by_minute [{minutes_ago, active_users}], risk_score_distribution [{from, to, contacts}]. Draw them as given; do not invent points for missing days.

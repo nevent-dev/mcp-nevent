@@ -171,7 +171,7 @@ export function setupChannels(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SE
 }
 
 /** Register the phase 4 AI and analytics tools on a mock server and stub `fetch`. */
-export function setupAi(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt', maskPersonalData = false) {
+export function setupAi(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESSION_JWT, maskPersonalData = false) {
   const dataClient = new DataClient({ baseUrl: DATA, jwtToken: jwt }, 'tenant-xyz');
   const server = makeMockServer(maskPersonalData);
   registerAiAnalyticsTools(server as never, dataClient, API);

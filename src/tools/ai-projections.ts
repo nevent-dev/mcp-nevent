@@ -2,13 +2,15 @@
  * Allow-list projections of the AI and advanced analytics tools (coverage phase 4).
  *
  * Every projection copies named fields only: a field nev-api adds later is not returned until it is
- * listed here. Series are returned as arrays of small objects (`{ date, value }`, `{ hour, ... }`) so a
+ * listed here (including the rows of the monthly report, which nev-api builds from untyped maps: only the
+ * keys named in the `*_KEYS` lists come through, scalars only, strings clipped and with e-mails / phones masked). Series are returned as arrays of small objects (`{ date, value }`, `{ hour, ... }`) so a
  * client can chart them directly.
  *
  * @module tools/ai-projections
  */
 
 import { asRecord, asArray, pick, clip } from './read-support.js';
+import { maskPiiInString } from '../pii-mask.js';
 
 /** `value` as a finite number, or `undefined`. Accepts numeric strings such as "21.30%". */
 export function num(value: unknown): number | undefined {
@@ -32,29 +34,43 @@ function compact(obj: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-const SAFE_KEY = /^[A-Za-z0-9_]{1,40}$/;
-
-/** A record reduced to its scalar members (numbers, booleans, short strings); nested values are dropped. */
-export function scalarRecord(raw: unknown, stringMax = 120): Record<string, unknown> {
+/** Scalar members of `raw` named in `keys` (numbers, booleans, strings clipped and with e-mails / phones masked). */
+export function pickScalars(raw: unknown, keys: readonly string[], stringMax = 160): Record<string, unknown> {
+  const record = asRecord(raw);
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(asRecord(raw))) {
-    if (!SAFE_KEY.test(key)) continue;
+  for (const key of keys) {
+    const value = record[key];
     if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
     else if (typeof value === 'boolean') out[key] = value;
-    else if (typeof value === 'string') out[key] = clip(value, stringMax);
+    else if (typeof value === 'string') out[key] = maskPiiInString(String(clip(value, stringMax)));
   }
   return out;
 }
 
-/** The first `max` entries of a list of loose maps, each reduced with {@link scalarRecord}, with the real total. */
-export function scalarRows(raw: unknown, max: number): { rows: Record<string, unknown>[]; total: number; truncated?: true } {
+/** A list of loose maps cut to `max` rows and to the named scalar `keys`, with the real total. */
+export function pickRows(raw: unknown, keys: readonly string[], max: number, stringMax = 160): { rows: Record<string, unknown>[]; total: number; truncated?: true } {
   const list = asArray(raw);
   return {
-    rows: list.slice(0, max).map((row) => scalarRecord(row)),
+    rows: list.slice(0, max).map((row) => pickScalars(row, keys, stringMax)),
     total: list.length,
     ...(list.length > max ? { truncated: true as const } : {}),
   };
 }
+
+/** Month-over-month and benchmark maps: `{ metric: { current, previous, delta, deltaPercent, trend | actual, benchmark, status } }` → one row per metric. */
+function metricComparisons(raw: unknown, valueKeys: readonly string[]): Record<string, unknown>[] {
+  const map = asRecord(raw);
+  const order = ['openRate', 'ctr', 'cto', 'bounceRate', 'complaintRate', 'campaignsSent', 'totalDeliveries'];
+  return order
+    .filter((metric) => map[metric] !== undefined)
+    .map((metric) => ({ metric, ...pickScalars(map[metric], valueKeys, 40) }));
+}
+
+const RANKING_KEYS = ['campaign_id', 'campaign_name', 'channel', 'sent_at', 'avg_engagement_score', 'total_deliveries', 'total_opens', 'unique_opens', 'total_clicks', 'unique_clicks', 'total_bounces', 'total_complaints', 'revenue', 'purchases'] as const;
+const ROI_KEYS = ['campaign_id', 'campaign_name', 'cost', 'total_cost', 'revenue', 'total_revenue', 'attributed_revenue', 'roi', 'roi_percent', 'purchases'] as const;
+const SEGMENT_KEYS = ['segment_name', 'campaigns_using', 'avg_open_rate'] as const;
+const PROBLEM_KEYS = ['id', 'severity', 'title', 'description', 'estimatedImpact', 'recommendation'] as const;
+const TENANT_STATE_KEYS = ['whatsappEnabled', 'smsEnabled', 'pushEnabled', 'cashlessConnected', 'metaAdsConnected', 'formsActive', 'segmentsCount', 'campaignsSentLastQuarter', 'usesSegmentation', 'avgBounceRate', 'repeatBuyersCount', 'spfConfigured', 'dkimConfigured'] as const;
 
 // ---------------------------------------------------------------------------
 // Churn risk
@@ -117,7 +133,7 @@ export function projectSendTime(raw: unknown): Record<string, unknown> {
     timezone: r['timezone'],
     confidence,
     historical_open_rate_pct: rate === undefined ? undefined : r2(rate * 100),
-    based_on_data: confidence !== undefined && confidence > 0,
+    based_on_data: confidence === undefined ? undefined : confidence > 0,
     reason: clip(r['reason'], 300),
   });
 }
@@ -155,6 +171,9 @@ export function projectBenchmark(raw: unknown): Record<string, unknown> {
     bounce_rate_pct: num(b['avgBounceRate']),
     click_to_open_rate_pct: num(b['avgClickToOpenRate']),
   };
+  if (num(b['campaignCount']) === 0) {
+    return { period: b['period'], campaigns_in_period: 0, note: 'No campaigns were sent in the last 90 days, so there is no average to show (the zeros nev-api returns are not rates).' };
+  }
   return compact({
     period: b['period'],
     campaigns_in_period: b['campaignCount'],
@@ -356,12 +375,12 @@ export function projectMonthlyReport(raw: unknown): Record<string, unknown> {
     }),
     currency: compact({ currency: amounts['currency'], converted: amounts['converted'], requested: amounts['requestedCurrency'] }),
     flags: compact({ partial_month: c['isPartialMonth'], attribution_incomplete: c['isAttributionIncomplete'], first_month: c['isFirstMonth'] }),
-    versus_last_month: scalarRecord(c['vsLastMonth']),
-    versus_benchmarks: scalarRecord(c['vsBenchmarks']),
-    campaign_ranking: scalarRows(c['campaignRanking'], LIST_ROWS),
-    roi_by_campaign: scalarRows(c['roiByCampaign'], LIST_ROWS),
-    segment_analysis: scalarRows(c['segmentAnalysis'], LIST_ROWS),
-    detected_problems: scalarRows(c['detectedProblems'], 10),
+    versus_last_month: metricComparisons(c['vsLastMonth'], ['current', 'previous', 'delta', 'deltaPercent', 'trend']),
+    versus_benchmarks: metricComparisons(c['vsBenchmarks'], ['actual', 'benchmark', 'status']),
+    campaign_ranking: pickRows(c['campaignRanking'], RANKING_KEYS, LIST_ROWS),
+    roi_by_campaign: pickRows(c['roiByCampaign'], ROI_KEYS, LIST_ROWS),
+    segment_analysis: pickRows(c['segmentAnalysis'], SEGMENT_KEYS, LIST_ROWS),
+    detected_problems: pickRows(c['detectedProblems'], PROBLEM_KEYS, 10, 300),
     narrative: compact({
       executive_summary: clip(n['blockAExecutiveSummary'], 1200),
       ranking_analysis: clip(n['blockBRankingAnalysis'], 1200),
@@ -369,7 +388,7 @@ export function projectMonthlyReport(raw: unknown): Record<string, unknown> {
       recommendations: asArray(n['blockFRecommendations']).slice(0, 6).map((x) => pick(x, ['title', 'explanation', 'expectedResult', 'priority'])),
       objectives: asArray(n['blockFObjectives']).slice(0, 6).map((x) => pick(x, ['description', 'currentValue', 'targetValue'])),
     }),
-    setup: scalarRecord(t),
+    setup: pickScalars(t, TENANT_STATE_KEYS, 40),
   });
 }
 

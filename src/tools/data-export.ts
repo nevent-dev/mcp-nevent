@@ -15,6 +15,10 @@
  * absent from read-only mode, counts against the per-user write limit, and is excluded from bearer-passthrough
  * (the support bot) and from read-only OAuth clients (`EXCLUDED_TOOLS_*`) as well.
  *
+ * The consent is bound to what the user saw: the preview reads the event / segment (so an unknown id fails before
+ * anyone is asked) and returns a `confirmation_token` over the tool, the kind, the id and the name; a confirmed call
+ * without it, with an expired one, or for another target does not create the file.
+ *
  * The file is never fetched or returned: only the link and its lifetime. nev-api does not report the row count,
  * so none is returned either.
  *
@@ -35,7 +39,8 @@ import { NeventApiError } from '../clients/base-client.js';
 import { WriteApi } from '../clients/write-api.js';
 import { ok, err, checkMode } from './helpers.js';
 import { explainError, invalidRequest, asRecord } from './read-support.js';
-import { writeAnnotations, confirmationRequired, auditAction } from './ops-support.js';
+import { writeAnnotations, confirmationRequired, auditAction, eventNameOf } from './ops-support.js';
+import { evaluateConfirmation } from './confirmation-token.js';
 import { ExportSchema, type ExportKind } from '../schemas/ai-analytics.js';
 
 /** Lifetime of the signed link nev-api hands out (`AWSS3Client`: `Duration.ofMinutes(10)`). */
@@ -65,7 +70,7 @@ export function registerExportTool(server: McpServer, dataClient: DataClient, ne
 
   server.tool(
     'nevent_export',
-    'Create an Excel spreadsheet WITH PERSONAL DATA and return a temporary download link (valid 10 minutes) for the user to open in a browser; the file is never read here. kind "attendants" (needs event_id): the attendees of an event. kind "sales" (needs event_id): the products sold at an event with their buyers. kind "segment_members" (needs segment_id): the members of a segment, including tax id and social profiles. Each call stores a new file and is logged in the audit trail, so it asks for the user\'s explicit consent first: the first call (without confirmed) changes nothing and says what the file will contain; call again with confirmed=true only after the user says yes. There is no row limit, and a very large event or segment can take longer than the connection allows (then ask the user to export it from the admin panel). The row count is not available. Not offered to the support assistant nor to read-only connections. To only read numbers use the analytics tools instead. Scoped to the active tenant (and its sub-organizations) by the session JWT. Requires the Admin or Owner role. Also known as: exportar asistentes, descargar lista de asistentes, exportar ventas, exportar segmento, Excel de contactos, lista de invitados (Contenido > Experiencias > Exportar; Audiencia > Segmentos).',
+    'Create an Excel spreadsheet WITH PERSONAL DATA and return a temporary download link (valid 10 minutes) for the user to open in a browser; the file is never read here. kind "attendants" (needs event_id): the attendees of an event. kind "sales" (needs event_id): the products sold at an event with their buyers. kind "segment_members" (needs segment_id): the members of a segment, including tax id and social profiles. Each call stores a new file and is logged in the audit trail, so it asks for the user\'s explicit consent first: the first call (without confirmed) changes nothing, names the event or segment and returns a confirmation_token; show that to the user and only after they say yes call again with the same parameters, confirmed=true and that token (valid 10 minutes). There is no row limit, and a very large event or segment can take longer than the connection allows (then ask the user to export it from the admin panel). The row count is not available. Not offered to the support assistant nor to read-only connections. To only read numbers use the analytics tools instead. Scoped to the active tenant (and its sub-organizations) by the session JWT. Requires the Admin or Owner role. Also known as: exportar asistentes, descargar lista de asistentes, exportar ventas, exportar segmento, Excel de contactos, lista de invitados (Contenido > Experiencias > Exportar; Audiencia > Segmentos).',
     ExportSchema,
     writeAnnotations('Export to spreadsheet', { destructive: false, openWorld: false }),
     async (params) => {
@@ -88,23 +93,41 @@ export function registerExportTool(server: McpServer, dataClient: DataClient, ne
       }
       const id = (wantsSegment ? params.segment_id : params.event_id)!;
 
-      if (params.confirmed !== true) {
-        return err(
-          confirmationRequired(
-            'confirmed',
-            `export ${kind} (${wantsSegment ? 'segment' : 'event'} ${id})`,
-            `Nevent will build an Excel file with personal data (${CONTENT[kind]}), store it, and give a download link valid ${EXPORT_LINK_MINUTES} minutes. The creation is recorded in the audit log. The user is responsible for handling the file under data protection rules.`
-          )
-        );
-      }
-
       try {
+        // The preview names what is exported: a missing or foreign id fails here, before anyone is asked to agree.
+        const target = await api.nevApiGet(wantsSegment ? `/segments/${encodeURIComponent(id)}` : `/events/${encodeURIComponent(id)}`);
+        const name = wantsSegment ? asRecord(target)['name'] : eventNameOf(target);
+        const targetName = typeof name === 'string' && name.length > 0 ? name : undefined;
+        const idParam = wantsSegment ? { segment_id: id } : { event_id: id };
+
+        const decision = evaluateConfirmation({
+          dataClient,
+          tool: 'nevent_export',
+          params: { kind, ...idParam },
+          facts: { name: targetName ?? null },
+          confirmed: params.confirmed,
+          confirmationToken: params.confirmation_token,
+        });
+        if (decision.status === 'refused') return err(invalidRequest(decision.message, decision.code));
+        if (decision.status === 'preview') {
+          return err(
+            confirmationRequired(
+              'confirmed',
+              `export ${kind}`,
+              `Nevent will build an Excel file with personal data (${CONTENT[kind]}), store it, and give a download link valid ${EXPORT_LINK_MINUTES} minutes. The creation is recorded in the audit log. The user is responsible for handling the file under data protection rules.`,
+              { kind, [wantsSegment ? 'segment' : 'event']: targetName ?? '(no name)', id },
+              { confirmationToken: decision.token, ...(decision.notice !== undefined ? { notice: decision.notice } : {}) }
+            )
+          );
+        }
+
+        // Logged before the request: a timed-out export may have stored a file although no link came back.
+        auditAction('nevent_export_requested', { kind, [wantsSegment ? 'segmentId' : 'eventId']: id });
         const raw = asRecord(await api.nevApiGet(exportPath(kind, id)));
         const url = raw['url'];
         if (typeof url !== 'string' || url.length === 0) {
           return err(invalidRequest('Nevent did not return a download link. Nothing can be given to the user; try again later or export from the admin panel.', 'export_without_link'));
         }
-        auditAction('nevent_export', { kind, [wantsSegment ? 'segmentId' : 'eventId']: id });
         return ok({
           kind,
           [wantsSegment ? 'segment_id' : 'event_id']: id,
@@ -113,7 +136,7 @@ export function registerExportTool(server: McpServer, dataClient: DataClient, ne
           note: 'Temporary link to an Excel file with personal data. Give it to the user to open in a browser now; do not try to fetch it, and do not repeat its content. The row count is not available.',
         });
       } catch (caught) {
-        if (caught instanceof NeventApiError && (caught.neventError.code === 'network_error' || caught.neventError.code === 'server_error')) {
+        if (caught instanceof NeventApiError && caught.neventError.code === 'network_error') {
           return err(
             invalidRequest(
               'The export did not finish in time (a large event or segment). A file may have been created but there is no link. Do not retry in a loop: ask the user to export it from the Nevent admin panel.',

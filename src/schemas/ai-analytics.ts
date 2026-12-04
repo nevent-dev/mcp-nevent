@@ -18,7 +18,7 @@
 
 import { z } from 'zod';
 
-/** A Mongo / Nevent id: no path-breaking characters, and never only dots. */
+/** A Mongo / Nevent id: only letters, digits, `_` and `-` (so no `.`, `..` or separator can reach a path); the lookahead keeps a dot-only id out even if the class is ever widened. */
 const entityId = (what: string) =>
   z.string().regex(/^(?!\.+$)[A-Za-z0-9_-]{1,64}$/, `Must be a ${what} ID`);
 
@@ -188,5 +188,11 @@ export const ExportSchema = {
   confirmed: z
     .boolean()
     .optional()
-    .describe('Leave unset on the first call. Set true only after the user has explicitly agreed to create a spreadsheet with the personal data of those people.'),
+    .describe('Leave unset on the first call. Set true only after the user has explicitly agreed to create a spreadsheet with the personal data of those people, together with confirmation_token.'),
+  confirmation_token: z
+    .string()
+    .min(20)
+    .max(200)
+    .optional()
+    .describe('The confirmation_token returned by the preview (the first call without confirmed), unchanged. Required together with confirmed=true: a confirmed call without it, with an expired one (10 minutes), or for another event / segment than the preview does not create the file and answers a new preview.'),
 };

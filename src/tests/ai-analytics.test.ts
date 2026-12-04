@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { API, DATA, EVENT_ID, routedFetch, setupAi, parse, errorOf, status } from './helpers/coverage-harness.js';
+import { API, DATA, EVENT_ID, routedFetch, setupAi, parse, errorOf, status, tokenOf, previewThenConfirm as confirmedCall, jsonResponse } from './helpers/coverage-harness.js';
 
 vi.mock('../config/operation-mode.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../config/operation-mode.js')>();
@@ -49,11 +49,20 @@ describe('nevent_churn_risk', () => {
 
   it('restricted session (masking on, also the fail-closed default): counts only, no contact id anywhere', async () => {
     const { impl } = routedFetch({ [`GET ${API}/ai/predictive/churn/high-risk`]: list });
-    const { server } = setupAi(impl, 'test-jwt', true);
+    const { server } = setupAi(impl, undefined, true);
     const out = parse(await server.invoke('nevent_churn_risk', {})) as Json;
     expect(out.contacts_hidden).toBe(true);
     expect(out.by_risk_level).toHaveLength(2);
     expect(JSON.stringify(out)).not.toMatch(/u1|u2|u3|userId|user_id/);
+  });
+
+  it('restricted session with a filter and a limit: still counts only', async () => {
+    const { impl } = routedFetch({ [`GET ${API}/ai/predictive/churn/high-risk`]: list });
+    const { server } = setupAi(impl, undefined, true);
+    const out = parse(await server.invoke('nevent_churn_risk', { risk_level: 'CRITICAL', limit: 50 })) as Json;
+    expect(out.contacts_hidden).toBe(true);
+    expect(out.top_contacts).toBeUndefined();
+    expect(JSON.stringify(out)).not.toMatch(/u1|userId|user_id/);
   });
 
   it('risk_level filters the list but not the counts; an empty answer explains why', async () => {
@@ -169,6 +178,25 @@ describe('nevent_campaign_benchmark', () => {
   });
 });
 
+describe('benchmark and send time edge cases', () => {
+  it('no campaigns in 90 days: no averages, a note instead of "0.00%" rates', async () => {
+    const { impl } = routedFetch({ [`GET ${API}/campaign-analytics/benchmark`]: { avgOpenRate: '0.00%', avgClickRate: '0.00%', avgBounceRate: '0.00%', avgClickToOpenRate: '0.00%', campaignCount: 0, period: '90 days' } });
+    const { server } = setupAi(impl);
+    const out = parse(await server.invoke('nevent_campaign_benchmark', {})) as Json;
+    expect(out.average).toBeUndefined();
+    expect(out.series).toBeUndefined();
+    expect(out.note).toMatch(/No campaigns/);
+  });
+
+  it('a recommendation without confidence is not called a default', async () => {
+    const { impl } = routedFetch({ [`GET ${API}/ai/strategy/send-time`]: { dayOfWeek: 'FRIDAY', hour: 19 } });
+    const { server } = setupAi(impl);
+    const out = parse(await server.invoke('nevent_best_send_time', {})) as Json;
+    expect(out.based_on_data).toBeUndefined();
+    expect(out.note).toBeUndefined();
+  });
+});
+
 describe('nevent_anomalies', () => {
   const anomalies = Array.from({ length: 30 }, (_, i) => ({
     id: `a${i}`, campaignId: 'c1', campaignName: 'C', detectedAt: '2026-12-01T00:00:00Z', anomalyType: 'DROP', metric: 'openRate', severity: 'HIGH',
@@ -183,6 +211,14 @@ describe('nevent_anomalies', () => {
     expect(out.total).toBe(30);
     expect(out.truncated).toBe(true);
     expect(JSON.stringify(out)).not.toContain('SECRET');
+  });
+
+  it('campaign view keeps the NEWEST anomalies when it cuts the list', async () => {
+    const rows = ['2026-11-01', '2026-12-03', '2026-11-20'].map((d, i) => ({ id: `x${i}`, detectedAt: `${d}T00:00:00Z`, severity: 'LOW' }));
+    const { impl } = routedFetch({ [`GET ${API}/ai/anomalies/campaign/c1`]: rows });
+    const { server } = setupAi(impl);
+    const out = parse(await server.invoke('nevent_anomalies', { view: 'campaign', campaign_id: 'c1', limit: 2 })) as Json;
+    expect(out.anomalies.map((a: Json) => a.id)).toEqual(['x1', 'x2']);
   });
 
   it('stats become an array to chart', async () => {
@@ -274,10 +310,13 @@ describe('nevent_monthly_report', () => {
     computed: {
       totalRevenueCents: 123400, campaignsSent: 4, purchasesInfluenced: 20, roiPercent: 310, healthLevel: 'GOOD', healthScore: 80,
       openRate: 25, clickThroughRate: 3, bounceRate: 1, complaintRate: 0.01,
-      vsLastMonth: { revenue: 12.5, nested: { a: 1 } },
-      campaignRanking: Array.from({ length: 20 }, (_, i) => ({ campaignId: `c${i}`, name: `C${i}`, revenue: i, nested: { deep: 'x' }, list: [1] })),
+      vsLastMonth: { openRate: { current: 25, previous: 20, delta: 5, deltaPercent: 25, trend: 'UP', internal: 'x' }, campaignsSent: { current: 4, previous: 3, delta: 1, deltaPercent: 33.3, trend: 'UP' } },
+      vsBenchmarks: { ctr: { actual: 3, benchmark: 2.5, status: 'ABOVE' } },
+      campaignRanking: Array.from({ length: 20 }, (_, i) => ({ campaign_id: `c${i}`, campaign_name: `C${i}`, avg_engagement_score: i, buyer_email: 'leak@b.es', owner: 'Ana Perez', nested: { deep: 'x' }, list: [1] })),
       attributionDetails: [{ purchaseId: 'p1', email: 'a@b.es' }],
-      roiByCampaign: [{ campaignId: 'c1', roi: 3 }],
+      roiByCampaign: [{ campaign_id: 'c1', roi: 3, customer_email: 'leak@b.es' }],
+      segmentAnalysis: [{ segment_name: 'VIP', campaigns_using: 3, avg_open_rate: 0.3, created_by: 'Ana' }],
+      detectedProblems: [{ id: 'LOW_OPEN_RATE', severity: 'HIGH', title: 'Low opens', description: 'Contact a@b.es', params: { secret: 'x' } }],
       amounts: { currency: 'EUR', converted: false },
     },
     narrative: { blockAExecutiveSummary: 'Good month', blockFRecommendations: [{ actionCode: 'X', title: 'Do Y', explanation: 'because', expectedResult: 'more', priority: 1 }] },
@@ -293,8 +332,17 @@ describe('nevent_monthly_report', () => {
     expect(out.totals).toMatchObject({ revenue_cents: 123400, campaigns_sent: 4, roi_percent: 310 });
     expect(out.campaign_ranking.rows).toHaveLength(15);
     expect(out.campaign_ranking).toMatchObject({ total: 20, truncated: true });
-    expect(out.campaign_ranking.rows[0]).toEqual({ campaignId: 'c0', name: 'C0', revenue: 0 });
-    expect(out.versus_last_month).toEqual({ revenue: 12.5 });
+    expect(out.campaign_ranking.rows[0]).toEqual({ campaign_id: 'c0', campaign_name: 'C0', avg_engagement_score: 0 });
+    expect(out.versus_last_month).toEqual([
+      { metric: 'openRate', current: 25, previous: 20, delta: 5, deltaPercent: 25, trend: 'UP' },
+      { metric: 'campaignsSent', current: 4, previous: 3, delta: 1, deltaPercent: 33.3, trend: 'UP' },
+    ]);
+    expect(out.versus_benchmarks).toEqual([{ metric: 'ctr', actual: 3, benchmark: 2.5, status: 'ABOVE' }]);
+    expect(out.segment_analysis.rows).toEqual([{ segment_name: 'VIP', campaigns_using: 3, avg_open_rate: 0.3 }]);
+    expect(out.detected_problems.rows[0]).toMatchObject({ id: 'LOW_OPEN_RATE', severity: 'HIGH' });
+    // Only named keys come through, and an address quoted inside a text is masked.
+    expect(JSON.stringify(out)).not.toMatch(/leak@b|Ana|secret|created_by|buyer_email|customer_email|owner/);
+    expect(out.detected_problems.rows[0].description).toBe('Contact [email]');
     expect(out.narrative.recommendations[0]).toMatchObject({ title: 'Do Y' });
     expect(out.has_pdf).toBe(true);
     expect(JSON.stringify(out)).not.toMatch(/SECRET|a@b\.es|purchaseId|attribution/);
@@ -370,6 +418,7 @@ describe('nevent_app_activity', () => {
     const before = calls.length;
     expect(errorOf(await server.invoke('nevent_app_activity', { from: '2026-01-01', to: '2026-03-01' })).code).toBe('range_too_large');
     expect(errorOf(await server.invoke('nevent_app_activity', { from: '2026-11-30', to: '2026-11-01' })).code).toBe('invalid_range');
+    expect(errorOf(await server.invoke('nevent_app_activity', { from: '2099-01-01', to: '2099-01-02' })).code).toBe('future_date');
     expect(errorOf(await server.invoke('nevent_app_activity', { from: '2026-02-31', to: '2026-03-01' })).code).toBe('invalid_date');
     expect(errorOf(await server.invoke('nevent_app_activity', { view: 'realtime', from: '2026-11-01' })).code).toBe('param_not_applicable');
     expect(calls).toHaveLength(before);
@@ -401,32 +450,62 @@ describe('nevent_app_activity', () => {
 
 describe('nevent_export (WRITE)', () => {
   const FILE = 'https://s3.example.com/exports/t/2026/12/abc.xlsx?X-Amz-Signature=sig';
+  const targets = {
+    [`GET ${API}/events/${EVENT_ID}`]: { description: { name: 'Big Night' }, state: 'ACTIVE' },
+    [`GET ${API}/segments/seg1`]: { id: 'seg1', name: 'VIP buyers' },
+  };
 
-  it('without confirmed nothing is requested and the answer says what the file holds', async () => {
-    const { impl, calls } = routedFetch({});
+  it('without confirmed nothing is exported: the preview names the target, says what the file holds and carries a token', async () => {
+    const { impl, calls } = routedFetch(targets);
     const { server } = setupAi(impl);
-    const e = errorOf(await server.invoke('nevent_export', { kind: 'segment_members', segment_id: 'seg1' }));
+    const result = await server.invoke('nevent_export', { kind: 'segment_members', segment_id: 'seg1' });
+    const e = errorOf(result);
     expect(e.code).toBe('confirmation_required');
     expect(e.message).toMatch(/NOTHING WAS CHANGED/);
     expect(e.message).toMatch(/tax id/);
-    expect(calls).toHaveLength(0);
+    expect(e.message).toContain('VIP buyers');
+    expect(tokenOf(result)).toBeTruthy();
+    expect(calls.map((c) => c.url.pathname)).toEqual(['/segments/seg1']);
+  });
+
+  it('confirmed=true without the token, or with a token for another target, creates nothing and answers a new preview', async () => {
+    const routes = { ...targets, [`GET ${API}/events/other0000000000000000000a`]: { description: { name: 'Other' } } };
+    const { impl, calls } = routedFetch({ ...routes, [`GET ${API}/export/event/${EVENT_ID}/attendants`]: { url: FILE } });
+    const { server } = setupAi(impl);
+    const noToken = await server.invoke('nevent_export', { kind: 'attendants', event_id: EVENT_ID, confirmed: true });
+    expect(errorOf(noToken).code).toBe('confirmation_required');
+    expect(errorOf(noToken).message).toMatch(/without a confirmation_token/);
+
+    const previewOther = await server.invoke('nevent_export', { kind: 'attendants', event_id: 'other0000000000000000000a' });
+    const foreignToken = tokenOf(previewOther)!;
+    const reused = await server.invoke('nevent_export', { kind: 'attendants', event_id: EVENT_ID, confirmed: true, confirmation_token: foreignToken });
+    expect(errorOf(reused).code).toBe('confirmation_required');
+    expect(calls.some((c) => c.url.pathname.startsWith('/export/'))).toBe(false);
+  });
+
+  it('an unknown event or segment fails at the preview, before anyone is asked to agree', async () => {
+    const { impl, calls } = routedFetch({});
+    const { server } = setupAi(impl);
+    expect(errorOf(await server.invoke('nevent_export', { kind: 'sales', event_id: EVENT_ID })).type).toBe('not_found');
+    expect(calls.some((c) => c.url.pathname.startsWith('/export/'))).toBe(false);
   });
 
   it.each([
     ['attendants', { event_id: EVENT_ID }, `/export/event/${EVENT_ID}/attendants`],
     ['sales', { event_id: EVENT_ID }, `/export/event/${EVENT_ID}/sales`],
     ['segment_members', { segment_id: 'seg1' }, '/export/segment/seg1/members'],
-  ])('confirmed %s: only the signed URL and its lifetime come back', async (kind, ids, path) => {
-    const { impl, calls } = routedFetch({ [`GET ${API}${path}`]: { url: FILE, rows: [{ email: 'a@b.es' }] } });
+  ])('preview then confirmed %s: only the signed URL and its lifetime come back', async (kind, ids, path) => {
+    const { impl, calls } = routedFetch({ ...targets, [`GET ${API}${path}`]: { url: FILE, rows: [{ email: 'a@b.es' }] } });
     const { server } = setupAi(impl);
-    const out = parse(await server.invoke('nevent_export', { kind, ...ids, confirmed: true })) as Json;
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.method).toBe('GET');
-    expect(calls[0]!.url.pathname).toBe(path);
+    const out = parse(await confirmedCall(server, 'nevent_export', { kind, ...ids })) as Json;
+    const exportCalls = calls.filter((c) => c.url.pathname.startsWith('/export/'));
+    expect(exportCalls).toHaveLength(1);
+    expect(exportCalls[0]!.method).toBe('GET');
+    expect(exportCalls[0]!.url.pathname).toBe(path);
     expect(out.download_url).toBe(FILE);
     expect(out.expires_in_minutes).toBe(10);
     expect(JSON.stringify(out)).not.toMatch(/a@b\.es|"rows"/);
-    // Only the link is fetched by nobody: the S3 host is never contacted.
+    // The link is handed to the user: the S3 host is never contacted.
     expect(calls.some((c) => c.url.host === 's3.example.com')).toBe(false);
   });
 
@@ -440,11 +519,17 @@ describe('nevent_export (WRITE)', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('a timeout is not an unknown send: it says no link exists and to use the admin', async () => {
-    const impl = vi.fn(async () => {
-      throw new Error('The operation was aborted due to timeout');
+  it('a timeout of the export says no link exists and to use the admin; a plain 500 is not called a timeout', async () => {
+    const { impl } = routedFetch({ ...targets, [`GET ${API}/export/event/${EVENT_ID}/attendants`]: status(500, { message: 'boom' }) });
+    const { server } = setupAi(impl);
+    const failed = await confirmedCall(server, 'nevent_export', { kind: 'attendants', event_id: EVENT_ID });
+    expect(errorOf(failed).code).not.toBe('export_timeout');
+
+    const slow = vi.fn(async (input: string | URL) => {
+      if (String(input).includes('/export/')) throw new Error('The operation was aborted due to timeout');
+      return jsonResponse(targets[`GET ${API}${new URL(String(input)).pathname}` as keyof typeof targets]);
     });
-    const { server } = setupAi(impl as never);
-    expect(errorOf(await server.invoke('nevent_export', { kind: 'attendants', event_id: EVENT_ID, confirmed: true })).code).toBe('export_timeout');
+    const { server: s2 } = setupAi(slow as never);
+    expect(errorOf(await confirmedCall(s2, 'nevent_export', { kind: 'attendants', event_id: EVENT_ID })).code).toBe('export_timeout');
   });
 });

@@ -136,7 +136,7 @@ export function registerAiAnalyticsTools(server: McpServer, dataClient: DataClie
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_best_send_time',
-    'Read the best moment to send an e-mail campaign according to how the organization\'s own campaigns of the last 90 days were opened. view "recommendation" (default): day of week, hour, time zone, confidence (0 to 1, more campaigns in that slot = higher) and the open rate of that slot; when confidence is 0 there was no campaign data and the answer is a generic default (Tuesday 10:00), which must be presented as a default, not as a finding. view "breakdown": average open rate for each hour of the day and each day of the week (two series to chart). Open rates are the share of sent e-mails that were opened. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: mejor hora de envío, mejor día para enviar, horario óptimo, cuándo enviar la campaña (Campañas > Estrategia).',
+    'Read the best moment to send an e-mail campaign according to how the organization\'s own campaigns of the last 90 days were opened. view "recommendation" (default): day of week, hour, time zone, confidence (0 to 1, more campaigns in that slot = higher) and the open rate of that slot; when confidence is 0 there was no campaign data and the answer is a generic default (Tuesday 10:00), which must be presented as a default, not as a finding. view "breakdown": average open rate for each hour of the day and each day of the week (two series to chart; hours or days with no campaign are absent, not zero). Open rates are the share of sent e-mails that were opened. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: mejor hora de envío, mejor día para enviar, horario óptimo, cuándo enviar la campaña (Campañas > Estrategia).',
     BestSendTimeSchema,
     { title: 'Best send time', ...READ_ONLY_ANNOTATIONS },
     async (params) => {
@@ -223,7 +223,8 @@ export function registerAiAnalyticsTools(server: McpServer, dataClient: DataClie
             : view === 'severity'
               ? `/ai/anomalies/severity/${encodeURIComponent(params.severity!)}`
               : '/ai/anomalies';
-        const list = asArray(await api.nevApi(path));
+        // nev-api does not order the campaign and severity lists: newest first here, so the cut keeps the latest.
+        const list = asArray(await api.nevApi(path)).sort((a, b) => String(asRecord(b)['detectedAt'] ?? '').localeCompare(String(asRecord(a)['detectedAt'] ?? '')));
         const limit = Math.min(params.limit ?? ANOMALY_DEFAULT_LIMIT, ANOMALY_LIST_MAX);
         return ok({
           view,
@@ -297,7 +298,7 @@ export function registerAiAnalyticsTools(server: McpServer, dataClient: DataClie
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_monthly_report',
-    'Read the monthly campaign report of the organization for one month: revenue, campaigns sent, purchases influenced, ROI, health level and score, open / click / bounce / complaint rates, the comparison with the previous month and with benchmarks, the ranking of campaigns, ROI per campaign, segment analysis, detected problems, the written summary and recommendations, and the e-mail set-up checks. Aggregates only: no person is in it. If the report has not been generated yet Nevent starts it and this tool answers status GENERATING: wait about a minute and call it once more, do not loop. The report is only available to organizations where Nevent enabled it (otherwise: not found). The PDF is not returned (no download link exists for it): tell the user to download it from the admin panel when has_pdf is true. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: informe mensual, informe de campañas del mes, resumen mensual, ROI del mes, cierre de mes (Campañas > Informes).',
+    'Read the monthly campaign report of the organization for one month: revenue, campaigns sent, purchases influenced, ROI, health level and score, open / click / bounce / complaint rates, the comparison with the previous month and with benchmarks, the ranking of campaigns, ROI per campaign, segment analysis, detected problems, the written summary and recommendations, and the e-mail set-up checks. Aggregates only (campaign names, rates and amounts). If the report has not been generated yet Nevent starts it and this tool answers status GENERATING: wait about a minute and call it once more, do not loop. The report is only available to organizations where Nevent enabled it (otherwise: not found). The PDF is not returned (no download link exists for it): tell the user to download it from the admin panel when has_pdf is true. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: informe mensual, informe de campañas del mes, resumen mensual, ROI del mes, cierre de mes (Campañas > Informes).',
     MonthlyReportSchema,
     { title: 'Monthly report', ...READ_ONLY_ANNOTATIONS },
     async (params) => {

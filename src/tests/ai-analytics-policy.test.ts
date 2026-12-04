@@ -176,7 +176,7 @@ describe('client separation and routes', () => {
       ['nevent_monthly_report', { year: 2026, month: 11 }],
       ['nevent_app_activity', {}],
       ['nevent_app_activity', { view: 'realtime' }],
-      ['nevent_export', { kind: 'attendants', event_id: 'e1', confirmed: true }],
+      ['nevent_export', { kind: 'attendants', event_id: 'e1' }],
     ];
     for (const [name, args] of probes) await server.invoke(name, args);
     expect(calls.length).toBeGreaterThanOrEqual(probes.length);

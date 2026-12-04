@@ -43,9 +43,18 @@ function daysBetween(from: string, to: string): number {
   return Math.round((b - a) / DAY_MS);
 }
 
-/** `YYYY-MM-DD` of the day before today (UTC). */
+/**
+ * `YYYY-MM-DD` of the current operational day: a day runs from 06:00 to 06:00 (Europe/Madrid, the zone the
+ * app analytics are kept in), so before 06:00 the operational day is still the previous calendar day.
+ */
+function operationalToday(now = new Date()): string {
+  const madrid = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit' });
+  return madrid.format(new Date(now.getTime() - 6 * 3_600_000));
+}
+
+/** The last COMPLETE operational day. */
 function yesterday(now = new Date()): string {
-  return new Date(now.getTime() - DAY_MS).toISOString().slice(0, 10);
+  return new Date(Date.parse(`${operationalToday(now)}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10);
 }
 
 /** Explain the answers that mean "this organization has no app data" instead of a bare status. */
@@ -100,6 +109,9 @@ export function registerAppActivityTool(server: McpServer, dataClient: DataClien
         const to = params.to ?? yesterday();
         const from = params.from ?? new Date(Date.parse(`${to}T00:00:00Z`) - 6 * DAY_MS).toISOString().slice(0, 10);
         const span = daysBetween(from, to);
+        if (!Number.isNaN(span) && to > operationalToday()) {
+          return err(invalidRequest(`to is in the future (today's operational day is ${operationalToday()}).`, 'future_date', 'to'));
+        }
         if (Number.isNaN(span)) return err(invalidRequest('from and to must be real dates (YYYY-MM-DD).', 'invalid_date'));
         if (span < 0) return err(invalidRequest('from must not be after to.', 'invalid_range', 'from'));
         if (span + 1 > APP_ACTIVITY_MAX_DAYS) {
