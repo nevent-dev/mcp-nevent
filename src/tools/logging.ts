@@ -327,6 +327,11 @@ const PII_PARAMS_BY_TOOL: Readonly<Record<string, readonly string[]>> = {
   nevent_create_coupons: ['code'],
   // Phase 3 (channels). Template example values should be made up, but a model may type a real contact: not stored.
   nevent_manage_whatsapp_template: ['variable_examples'],
+  // Phase 5. What is typed to a real person or searched for in the inbox is not stored; ids, actions and states are.
+  nevent_list_inbox_threads: ['q'],
+  nevent_reply_conversation: ['text'],
+  nevent_moderate_instagram_comment: ['text'],
+  nevent_adjust_loyalty_points: ['reason'],
 };
 
 const MAX_MASK_DEPTH = 6;

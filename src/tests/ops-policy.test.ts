@@ -141,7 +141,7 @@ describe('confirmation in the schema', () => {
 
   it('the money-moving and tenant-admin endpoints are not offered', async () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names.some((n) => /wallet|cashless|balance|admin_invitation|invite_admin/.test(n))).toBe(false);
+    expect(names.some((n) => /wallet(?!_movements$)|cashless|balance|admin_invitation|invite_admin/.test(n))).toBe(false);
   });
 });
 

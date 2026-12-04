@@ -74,6 +74,17 @@ import { registerRegistrationOpsTools } from './tools/registrations-ops.js';
 import { registerAiAnalyticsTools } from './tools/ai-analytics.js';
 import { registerAppActivityTool } from './tools/app-activity.js';
 import { registerExportTool } from './tools/data-export.js';
+import { registerInboxReadTools } from './tools/inbox-read.js';
+import { registerInboxOpsTools } from './tools/inbox-ops.js';
+import { registerChatbotMetricsTool } from './tools/chatbot-metrics.js';
+import { registerLoyaltyReadTool } from './tools/loyalty-read.js';
+import { registerLoyaltyOpsTool } from './tools/loyalty-ops.js';
+import { registerEngagementTools } from './tools/engagement.js';
+import { registerTenantSettingsTools } from './tools/tenant-settings.js';
+import { registerIntegrationStatusTool } from './tools/integration-status.js';
+import { registerPaidMediaExtraTools } from './tools/paid-media-extra.js';
+import { registerPaidMediaSyncTool } from './tools/paid-media-sync.js';
+import { registerShortUrlOpsTools } from './tools/short-urls-ops.js';
 import { registerCampaignHealthTools } from './tools/campaign-health.js';
 import { registerPaidMediaTools } from './tools/paid-media.js';
 import { registerShortUrlTools } from './tools/short-urls.js';
@@ -333,6 +344,20 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
     registerAiAnalyticsTools(server, dataClient, neventApiUrl);
     registerAppActivityTool(server, dataClient, neventApiUrl);
     registerExportTool(server, dataClient, neventApiUrl);
+    // Coverage phase 5: inbox and Instagram comments (reads, and the replies / moderation that reach real people),
+    // chatbot metrics, loyalty, challenges / merch / game / wallet movements, integration status, the organization's
+    // regional settings and event complements, and the paid media tools the existing ones do not cover (ROAS,
+    // audiences, organic, ad insights, audience upload).
+    registerInboxReadTools(server, dataClient, neventApiUrl);
+    registerInboxOpsTools(server, dataClient, neventApiUrl);
+    registerChatbotMetricsTool(server, dataClient, neventApiUrl);
+    registerLoyaltyReadTool(server, dataClient, neventApiUrl);
+    registerLoyaltyOpsTool(server, dataClient, neventApiUrl);
+    registerEngagementTools(server, dataClient, neventApiUrl);
+    registerTenantSettingsTools(server, dataClient, neventApiUrl);
+    registerIntegrationStatusTool(server, dataClient, neventApiUrl);
+    registerPaidMediaExtraTools(server, dataClient, neventApiUrl);
+    registerPaidMediaSyncTool(server, dataClient, neventApiUrl);
   }
 
   // Sprint 2: MongoDB-backed tools — registered when mongoUri is provided
@@ -356,6 +381,8 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
   // Short URL tools (10 tools)
   if (shortUrlClient) {
     registerShortUrlTools(server, shortUrlClient);
+    // Coverage phase 5: code availability, click reconciliation, delete.
+    registerShortUrlOpsTools(server, shortUrlClient, dataClient);
   }
 
   // Media library tools (3 tools)

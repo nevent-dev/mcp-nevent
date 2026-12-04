@@ -253,4 +253,33 @@ export class ShortUrlClient extends BaseClient {
       Object.keys(query).length ? query : undefined
     );
   }
+
+  // -------------------------------------------------------------------------
+  // Coverage phase 5 — validate, reconcile and delete
+  // -------------------------------------------------------------------------
+
+  /**
+   * Whether a short code is free. Maps to POST /admin/short-url/validate?shortCode= (a POST with a query
+   * parameter and no body; it only reads). The check is global across organizations.
+   */
+  async isShortCodeAvailable(shortCode: string): Promise<boolean> {
+    const response = await this.request<{ available?: boolean }>('POST', '/admin/short-url/validate', { params: { shortCode } });
+    return response.data?.available === true;
+  }
+
+  /** Stored vs real click counts of a campaign. Maps to GET /admin/short-url/{parentShortCode}/reconcile/stats. */
+  async getReconcileStats(parentShortCode: string): Promise<unknown> {
+    return this.get<unknown>(`/admin/short-url/${encodeURIComponent(parentShortCode)}/reconcile/stats`);
+  }
+
+  /** Correct the stored click counts of a campaign. Maps to POST /admin/short-url/{parentShortCode}/reconcile. */
+  async reconcile(parentShortCode: string): Promise<unknown> {
+    const response = await this.request<unknown>('POST', `/admin/short-url/${encodeURIComponent(parentShortCode)}/reconcile`);
+    return response.data;
+  }
+
+  /** Soft-delete (deactivate) a short URL. Maps to DELETE /admin/short-url/{id}. */
+  async deleteShortUrl(id: string): Promise<void> {
+    await this.request<unknown>('DELETE', `/admin/short-url/${encodeURIComponent(id)}`);
+  }
 }

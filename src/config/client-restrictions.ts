@@ -75,6 +75,9 @@ export const EXCLUDED_TOOLS_READONLY_CLIENT: ReadonlySet<string> = new Set([
   'nevent_export',
   // May start a BigQuery + LLM generation per month on a cache miss (platform cost): not for restricted clients.
   'nevent_monthly_report',
+  // What fans wrote to the organization (inbox threads, Instagram comments): not for the support bot nor read-only clients (phase 5).
+  'nevent_list_inbox_threads',
+  'nevent_instagram_comments',
 ]);
 
 /**

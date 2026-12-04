@@ -326,3 +326,35 @@ export function idempotencyKeyFromToken(token: string): string {
   if (parsed === undefined) throw new Error('Not a canonical confirmation token');
   return idempotencyKeyFromMac(parsed.mac);
 }
+
+// ---------------------------------------------------------------------------
+// Single use (best effort, per process)
+// ---------------------------------------------------------------------------
+
+/** Tokens already used by an action in this process, with the instant they stop being valid anyway. */
+const usedTokens = new Map<string, number>();
+
+/** Forget the used tokens (tests). */
+export function resetUsedConfirmationTokensForTests(): void {
+  usedTokens.clear();
+}
+
+/**
+ * Claim a verified token for ONE execution. Returns `false` when this process already executed an action
+ * with it (a replay of the same confirmed call within the 10 minutes would otherwise repeat an action
+ * whose facts do not change, such as a reply). Best effort: the memory is per process, so a replay that
+ * reaches another task is not detected there; actions with a state that changes on execution (balance,
+ * audience size, link state) are protected by their facts as well.
+ *
+ * @param token - The token of a decision with `status: 'execute'`.
+ */
+export function claimConfirmationToken(token: string, now: number = Date.now()): boolean {
+  for (const [key, expiresAt] of usedTokens) if (expiresAt <= now) usedTokens.delete(key);
+  if (usedTokens.has(token)) return false;
+  usedTokens.set(token, now + CONFIRMATION_TTL_MS + CLOCK_SKEW_MS);
+  return true;
+}
+
+/** The refusal an action answers when its token was already used. */
+export const TOKEN_ALREADY_USED_MESSAGE =
+  'NOTHING WAS DONE. This confirmation was already used for an action a moment ago: it is single use. If the user really wants it done again, start over without confirmed to get a new preview.';
