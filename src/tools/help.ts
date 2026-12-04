@@ -553,7 +553,7 @@ If a send times out or fails at the network / server level the answer is outcome
 const HELP_INSIGHTS = `
 # AI and Advanced Analytics Guide
 
-All of them need the Admin or Owner role and act on the organization of the session. They READ figures that Nevent already stored or computes from data: none of them runs a new AI analysis, spends AI quota or sends anything.
+All of them need the Admin or Owner role and act on the organization of the session. They READ figures that Nevent already stored or computes from data: none of them runs a new AI analysis on request, spends the organization's AI quota or sends anything. The one exception in cost is the monthly report, which may start one background generation (data queries plus an AI-written summary) per month when it is not stored yet.
 
 ## Tools
 - nevent_churn_risk(risk_level?, limit?) — contacts likely to disengage: counts per risk level, how often each reason appears and the score distribution. Admin / Owner sessions also get the top contacts (ids to look up with nevent_get_contact); restricted sessions only the counts. The predictions come from a nightly job (max 1000 contacts per organization, valid 7 days): empty is normal, nothing is computed on demand
@@ -561,7 +561,7 @@ All of them need the Admin or Owner role and act on the organization of the sess
 - nevent_campaign_benchmark(view=benchmark|pulse, campaign_id?) — own 90-day averages; pulse: one campaign against that average and the Nevent platform median, health score, anomalies and stored insights
 - nevent_anomalies(view=list|stats|campaign|severity, campaign_id?, severity?, limit?) — unusual campaign results. Resolving them is done in the admin panel
 - nevent_template_history(template_id, view=versions|analyses|latest_analysis) — saved versions (no HTML) and the stored quality analyses with scores. Running a new analysis is done in the template editor (it spends AI quota)
-- nevent_monthly_report(year, month) — aggregates of the month. GENERATING = being built: ask once more after about a minute. Only for organizations where Nevent enabled it. The PDF cannot be returned: say to download it from the admin panel when has_pdf is true
+- nevent_monthly_report(year, month) — aggregates of the month (last 24 months, not the future). If the month is not stored yet it MAY START one background generation (data + AI narrative, a cost for Nevent): GENERATING = being built, ask once more after about a minute and do not request many months in a loop. ERROR = the generation failed: do not retry. PARTIAL = figures without the written summary. Not available to the support assistant nor to read-only connections. Only for organizations where Nevent enabled it. The PDF cannot be returned: say to download it from the admin panel when has_pdf is true
 - nevent_app_activity(view=summary|realtime, from?, to?, event_id?) — event app usage (max 31 days; a day runs 06:00 to 06:00). coverage.missing_days are not zero, they are not loaded yet. Only organizations with the app connected have data
 - nevent_export(kind=attendants|sales|segment_members, event_id | segment_id, confirmed) — Excel WITH personal data; not available to the support assistant nor to read-only connections. First call without confirmed (it names the target and returns a confirmation_token), user's yes, then confirmed=true with that token; the link lasts 10 minutes. No row count is available
 

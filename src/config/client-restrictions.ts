@@ -73,6 +73,8 @@ export const EXCLUDED_TOOLS_READONLY_CLIENT: ReadonlySet<string> = new Set([
   'nevent_export_coupons',
   'nevent_list_registrations',
   'nevent_export',
+  // May start a BigQuery + LLM generation per month on a cache miss (platform cost): not for restricted clients.
+  'nevent_monthly_report',
 ]);
 
 /**

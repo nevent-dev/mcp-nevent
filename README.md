@@ -224,11 +224,12 @@ Authorization: Bearer <the promoter's nev-api JWT>
   their READ companions that return no people (`nevent_list_whatsapp_templates`,
   `nevent_preview_channel_send`, `nevent_newsletter_stats`, `nevent_sending_setup`) are
   exposed, and `nevent_list_registrations` (masked registrants) is denied here and to
-  read-only OAuth clients. `SERVICE` sessions never get writes. The seven phase 4 analytics reads (`nevent_churn_risk`,
+  read-only OAuth clients. `SERVICE` sessions never get writes. The six phase 4 analytics reads (`nevent_churn_risk`,
   `nevent_best_send_time`, `nevent_campaign_benchmark`, `nevent_anomalies`, `nevent_template_history`,
-  `nevent_monthly_report`, `nevent_app_activity`) are exposed (`nevent_churn_risk` returns counts only
-  to restricted sessions), and `nevent_export` (spreadsheet of people with a signed link, WRITE class)
-  is denied here and to read-only OAuth clients.
+  `nevent_app_activity`) are exposed (`nevent_churn_risk` returns counts only
+  to restricted sessions); `nevent_monthly_report` (it can start a BigQuery + LLM generation per month) and
+  `nevent_export` (spreadsheet of people with a signed link, WRITE class)
+  are denied here and to read-only OAuth clients.
   `upload_image`, `delete_image`, `reset_tenant`, `switch_tenant` and
   `list_tenants` are never exposed, and an unclassified tool is denied. The
   policy is fixed per session at `initialize`. Writes are **not safe to enable

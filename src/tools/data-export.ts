@@ -19,6 +19,16 @@
  * anyone is asked) and returns a `confirmation_token` over the tool, the kind, the id and the name; a confirmed call
  * without it, with an expired one, or for another target does not create the file.
  *
+ * ## Unknown outcome, and replay
+ *
+ * The call waits at most 25 s ({@link TIMEOUTS.HEAVY_MS}). A timeout, a network failure or a 5xx (a 502 / 504 from the
+ * gateway while nev-api keeps working) means the file MAY have been created and the link lost, so those answer
+ * `outcome_unknown` through `unknownOutcomeError` (check the admin panel, do not retry blindly); a 4xx means it
+ * was refused and nothing was created. The `confirmation_token` is stateless (HMAC over tool, user, organization,
+ * kind, id and name, valid 10 minutes) and is NOT consumed: replaying the same confirmed call within its 10 minutes
+ * creates ANOTHER file (and another audit row). That is bounded by the 10 minutes, the per-user write limit and the
+ * audit trail, and the tool tells the model not to repeat a call without the user asking for it again.
+ *
  * The file is never fetched or returned: only the link and its lifetime. nev-api does not report the row count,
  * so none is returned either.
  *
@@ -35,11 +45,11 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { DataClient } from '../clients/data-client.js';
-import { NeventApiError } from '../clients/base-client.js';
 import { WriteApi } from '../clients/write-api.js';
 import { ok, err, checkMode } from './helpers.js';
 import { explainError, invalidRequest, asRecord } from './read-support.js';
-import { writeAnnotations, confirmationRequired, auditAction, eventNameOf } from './ops-support.js';
+import { writeAnnotations, confirmationRequired, auditAction, eventNameOf, unknownOutcomeError } from './ops-support.js';
+import { TIMEOUTS } from '../config/timeouts.js';
 import { evaluateConfirmation } from './confirmation-token.js';
 import { ExportSchema, type ExportKind } from '../schemas/ai-analytics.js';
 
@@ -70,7 +80,7 @@ export function registerExportTool(server: McpServer, dataClient: DataClient, ne
 
   server.tool(
     'nevent_export',
-    'Create an Excel spreadsheet WITH PERSONAL DATA and return a temporary download link (valid 10 minutes) for the user to open in a browser; the file is never read here. kind "attendants" (needs event_id): the attendees of an event. kind "sales" (needs event_id): the products sold at an event with their buyers. kind "segment_members" (needs segment_id): the members of a segment, including tax id and social profiles. Each call stores a new file and is logged in the audit trail, so it asks for the user\'s explicit consent first: the first call (without confirmed) changes nothing, names the event or segment and returns a confirmation_token; show that to the user and only after they say yes call again with the same parameters, confirmed=true and that token (valid 10 minutes). There is no row limit, and a very large event or segment can take longer than the connection allows (then ask the user to export it from the admin panel). The row count is not available. Not offered to the support assistant nor to read-only connections. To only read numbers use the analytics tools instead. Scoped to the active tenant (and its sub-organizations) by the session JWT. Requires the Admin or Owner role. Also known as: exportar asistentes, descargar lista de asistentes, exportar ventas, exportar segmento, Excel de contactos, lista de invitados (Contenido > Experiencias > Exportar; Audiencia > Segmentos).',
+    'Create an Excel spreadsheet WITH PERSONAL DATA and return a temporary download link (valid 10 minutes) for the user to open in a browser; the file is never read here. kind "attendants" (needs event_id): the attendees of an event. kind "sales" (needs event_id): the products sold at an event with their buyers. kind "segment_members" (needs segment_id): the members of a segment, including tax id and social profiles. Each call stores a new file and is logged in the audit trail, so it asks for the user\'s explicit consent first: the first call (without confirmed) changes nothing, names the event or segment and returns a confirmation_token; show that to the user and only after they say yes call again with the same parameters, confirmed=true and that token (valid 10 minutes). There is no row limit, and a very large event or segment can take longer than the wait of about 25 seconds (then the answer is UNKNOWN OUTCOME: a file may exist but there is no link; do not retry blindly, ask the user to check or export it from the admin panel). Never repeat a confirmed call unless the user asks for another file: each one stores a new file. The row count is not available. Not offered to the support assistant nor to read-only connections. To only read numbers use the analytics tools instead. Scoped to the active tenant (and its sub-organizations) by the session JWT. Requires the Admin or Owner role. Also known as: exportar asistentes, descargar lista de asistentes, exportar ventas, exportar segmento, Excel de contactos, lista de invitados (Contenido > Experiencias > Exportar; Audiencia > Segmentos).',
     ExportSchema,
     writeAnnotations('Export to spreadsheet', { destructive: false, openWorld: false }),
     async (params) => {
@@ -93,6 +103,8 @@ export function registerExportTool(server: McpServer, dataClient: DataClient, ne
       }
       const id = (wantsSegment ? params.segment_id : params.event_id)!;
 
+      // True once the export request itself was sent: only then may a failed call have created a file.
+      let exportRequested = false;
       try {
         // The preview names what is exported: a missing or foreign id fails here, before anyone is asked to agree.
         const target = await api.nevApiGet(wantsSegment ? `/segments/${encodeURIComponent(id)}` : `/events/${encodeURIComponent(id)}`);
@@ -123,7 +135,8 @@ export function registerExportTool(server: McpServer, dataClient: DataClient, ne
 
         // Logged before the request: a timed-out export may have stored a file although no link came back.
         auditAction('nevent_export_requested', { kind, [wantsSegment ? 'segmentId' : 'eventId']: id });
-        const raw = asRecord(await api.nevApiGet(exportPath(kind, id)));
+        exportRequested = true;
+        const raw = asRecord(await api.nevApiGet(exportPath(kind, id), undefined, TIMEOUTS.HEAVY_MS));
         const url = raw['url'];
         if (typeof url !== 'string' || url.length === 0) {
           return err(invalidRequest('Nevent did not return a download link. Nothing can be given to the user; try again later or export from the admin panel.', 'export_without_link'));
@@ -136,13 +149,10 @@ export function registerExportTool(server: McpServer, dataClient: DataClient, ne
           note: 'Temporary link to an Excel file with personal data. Give it to the user to open in a browser now; do not try to fetch it, and do not repeat its content. The row count is not available.',
         });
       } catch (caught) {
-        if (caught instanceof NeventApiError && caught.neventError.code === 'network_error') {
-          return err(
-            invalidRequest(
-              'The export did not finish in time (a large event or segment). A file may have been created but there is no link. Do not retry in a loop: ask the user to export it from the Nevent admin panel.',
-              'export_timeout'
-            )
-          );
+        // Timeout, network failure or 5xx (502 / 504) of the export call: a file may exist but no link came back.
+        if (exportRequested) {
+          const unknown = unknownOutcomeError(caught, 'The export', 'the Nevent admin panel');
+          if (unknown) return err(unknown);
         }
         return err(explainError(caught));
       }

@@ -71,6 +71,9 @@ import type { OperationMode } from './operation-mode.js';
  *   names and e-mails of attendees); the support bot has no use for it.
  * - `nevent_export` — spreadsheet of attendees, sales or segment members with personal
  *   data and a signed download link (coverage phase 4).
+ * - `nevent_monthly_report` — on a cache miss nev-api starts a BigQuery + LLM generation
+ *   that costs the platform money; a restricted session must not be able to trigger it
+ *   (coverage phase 4, review fix). It stays READ for normal Admin / Owner sessions.
  */
 export const EXCLUDED_TOOLS_BEARER_PASSTHROUGH: ReadonlySet<string> = new Set([
   'nevent_list_tenants',
@@ -82,6 +85,8 @@ export const EXCLUDED_TOOLS_BEARER_PASSTHROUGH: ReadonlySet<string> = new Set([
   'nevent_list_registrations',
   // Spreadsheet with personal data stored in S3 (WRITE class, so never listed anyway; named here as defence in depth).
   'nevent_export',
+  // May start a BigQuery + LLM generation per month on a cache miss: platform cost, not for the support bot.
+  'nevent_monthly_report',
 ]);
 
 /**

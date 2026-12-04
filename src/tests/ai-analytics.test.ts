@@ -2,8 +2,14 @@
  * Coverage phase 4: the AI and advanced analytics read tools, the app activity tool and the export.
  */
 
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { API, DATA, EVENT_ID, routedFetch, setupAi, parse, errorOf, status, tokenOf, previewThenConfirm as confirmedCall, jsonResponse } from './helpers/coverage-harness.js';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { API, DATA, EVENT_ID, routedFetch, setupAi, parse, errorOf, status, tokenOf, previewThenConfirm as confirmedCall, jsonResponse, makeMockServer, TEST_SESSION_JWT } from './helpers/coverage-harness.js';
+import { DataClient } from '../clients/data-client.js';
+import { logger } from '../logger.js';
+import { applyLoggingToServer, type ToolCallLogger } from '../tools/logging.js';
+import { registerExportTool } from '../tools/data-export.js';
+import { num, projectMonthlyReport } from '../tools/ai-projections.js';
+import { checkMonthlyReportWindow } from '../tools/ai-analytics.js';
 
 vi.mock('../config/operation-mode.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../config/operation-mode.js')>();
@@ -25,6 +31,16 @@ const prediction = (userId: string, riskLevel: string, riskScore: number, factor
   predictedAt: '2026-12-04T04:00:00Z',
   validUntil: '2026-12-11T04:00:00Z',
   factors: factorNames.map((name) => ({ name, weight: 0.3, value: 0.8, description: `${name} high` })),
+});
+
+describe('num()', () => {
+  it('reads numbers, percent strings and a decimal comma', () => {
+    expect(num('21.30%')).toBe(21.3);
+    expect(num('21,30%')).toBe(21.3);
+    expect(num(' 7,5 ')).toBe(7.5);
+    expect(num(4)).toBe(4);
+    expect(num('n/a')).toBeUndefined();
+  });
 });
 
 describe('nevent_churn_risk', () => {
@@ -356,6 +372,86 @@ describe('nevent_monthly_report', () => {
     expect(out.note).toMatch(/do not retry in a loop/);
   });
 
+  describe('window and failed generations (review fixes)', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-04T12:00:00Z'));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('a future month makes no call at all', async () => {
+      const { impl, calls } = routedFetch({ [`GET ${API}/campaign-reports/monthly`]: report });
+      const { server } = setupAi(impl);
+      for (const args of [{ year: 2027, month: 1 }, { year: 2030, month: 5 }]) {
+        expect(errorOf(await server.invoke('nevent_monthly_report', args)).code).toBe('future_month');
+      }
+      expect(calls).toHaveLength(0);
+      // The current month (Europe/Madrid) is allowed.
+      expect(parse(await server.invoke('nevent_monthly_report', { year: 2026, month: 12 })).status).toBe('COMPLETE');
+      expect(calls).toHaveLength(1);
+    });
+
+    it('a month older than 24 months makes no call; exactly 24 months back is allowed', async () => {
+      const { impl, calls } = routedFetch({ [`GET ${API}/campaign-reports/monthly`]: report });
+      const { server } = setupAi(impl);
+      expect(errorOf(await server.invoke('nevent_monthly_report', { year: 2024, month: 11 })).code).toBe('month_too_old');
+      expect(errorOf(await server.invoke('nevent_monthly_report', { year: 2020, month: 1 })).code).toBe('month_too_old');
+      expect(calls).toHaveLength(0);
+      const edge = parse(await server.invoke('nevent_monthly_report', { year: 2024, month: 12 })) as Json;
+      expect(edge.status).toBe('COMPLETE');
+      expect(calls).toHaveLength(1);
+    });
+
+    it('the window follows Europe/Madrid: 00:30 on 1 January in Madrid is already the new month', () => {
+      const now = new Date('2026-12-31T23:30:00Z'); // 2027-01-01 00:30 in Madrid
+      expect(checkMonthlyReportWindow(2027, 1, now)).toBeNull();
+      expect(checkMonthlyReportWindow(2027, 2, now)?.error.code).toBe('future_month');
+      expect(checkMonthlyReportWindow(2024, 12, now)?.error.code).toBe('month_too_old');
+      expect(checkMonthlyReportWindow(2025, 1, now)).toBeNull();
+    });
+
+    it('ERROR status is an error with "do not retry", not an empty report', async () => {
+      const { impl } = routedFetch({ [`GET ${API}/campaign-reports/monthly`]: { status: 'ERROR', computed: {}, narrative: {} } });
+      const { server } = setupAi(impl);
+      const e = errorOf(await server.invoke('nevent_monthly_report', { year: 2026, month: 11 }));
+      expect(e.code).toBe('monthly_report_failed');
+      expect(e.message).toMatch(/no reintentes|Do not retry/);
+    });
+
+    it('PARTIAL status keeps the figures, adds a note and returns no narrative', async () => {
+      const partial = { ...report, status: 'PARTIAL', narrative: { blockAExecutiveSummary: 'Text that must not be returned' } };
+      const { impl } = routedFetch({ [`GET ${API}/campaign-reports/monthly`]: partial });
+      const { server } = setupAi(impl);
+      const out = parse(await server.invoke('nevent_monthly_report', { year: 2026, month: 11 })) as Json;
+      expect(out.status).toBe('PARTIAL');
+      expect(out.totals.revenue_cents).toBe(123400);
+      expect(out.note).toMatch(/partial/);
+      expect(out.narrative).toBeUndefined();
+      expect(JSON.stringify(out)).not.toMatch(/must not be returned/);
+    });
+
+    it('the narrative masks e-mails and phones in the summary blocks, recommendations and objectives', () => {
+      const out = projectMonthlyReport({
+        status: 'COMPLETE',
+        narrative: {
+          blockAExecutiveSummary: 'Write to ana@club.es or call 612 345 678',
+          blockBRankingAnalysis: 'Best: juan@club.es',
+          blockEProblemsNarrative: 'Complaints from +34 612345678',
+          blockFRecommendations: [{ title: 'Email pepe@club.es', explanation: 'phone 612345678', expectedResult: 'x', priority: 1, internal: 'no' }],
+          blockFObjectives: [{ description: 'Reach lola@club.es', currentValue: '1', targetValue: '2', other: 'no' }],
+        },
+      }) as Json;
+      const text = JSON.stringify(out.narrative);
+      expect(text).not.toMatch(/@club\.es|612 ?345 ?678/);
+      expect(text).toMatch(/\[email\]/);
+      expect(text).toMatch(/\[phone\]/);
+      expect(out.narrative.recommendations[0]).toEqual({ title: 'Email [email]', explanation: 'phone [phone]', expectedResult: 'x', priority: 1 });
+      expect(out.narrative.objectives[0]).not.toHaveProperty('other');
+    });
+  });
+
   it('feature off: a clear not-available answer, and the PDF route is never called', async () => {
     const { impl, calls } = routedFetch({ [`GET ${API}/campaign-reports/monthly`]: status(404, { message: 'nope' }) });
     const { server } = setupAi(impl);
@@ -519,17 +615,73 @@ describe('nevent_export (WRITE)', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('a timeout of the export says no link exists and to use the admin; a plain 500 is not called a timeout', async () => {
-    const { impl } = routedFetch({ ...targets, [`GET ${API}/export/event/${EVENT_ID}/attendants`]: status(500, { message: 'boom' }) });
-    const { server } = setupAi(impl);
-    const failed = await confirmedCall(server, 'nevent_export', { kind: 'attendants', event_id: EVENT_ID });
-    expect(errorOf(failed).code).not.toBe('export_timeout');
+  it('a timeout, a network failure or a 5xx of the export call is an UNKNOWN OUTCOME (not "failed"); a 4xx is a plain refusal', async () => {
+    const exportPath = `GET ${API}/export/event/${EVENT_ID}/attendants`;
+    for (const code of [500, 502, 504]) {
+      const { impl } = routedFetch({ ...targets, [exportPath]: status(code, { message: 'gateway' }) });
+      const { server } = setupAi(impl);
+      const e = errorOf(await confirmedCall(server, 'nevent_export', { kind: 'attendants', event_id: EVENT_ID }));
+      expect(e.code, String(code)).toBe('outcome_unknown');
+      expect(e.message).toMatch(/UNKNOWN OUTCOME/);
+      expect(e.message).toMatch(/the Nevent admin panel/);
+      expect(e.message).toMatch(/do not retry blindly/);
+    }
 
     const slow = vi.fn(async (input: string | URL) => {
       if (String(input).includes('/export/')) throw new Error('The operation was aborted due to timeout');
       return jsonResponse(targets[`GET ${API}${new URL(String(input)).pathname}` as keyof typeof targets]);
     });
     const { server: s2 } = setupAi(slow as never);
-    expect(errorOf(await confirmedCall(s2, 'nevent_export', { kind: 'attendants', event_id: EVENT_ID })).code).toBe('export_timeout');
+    expect(errorOf(await confirmedCall(s2, 'nevent_export', { kind: 'attendants', event_id: EVENT_ID })).code).toBe('outcome_unknown');
+
+    const refused = routedFetch({ ...targets, [exportPath]: status(403, { message: 'forbidden' }) });
+    const { server: s3 } = setupAi(refused.impl);
+    const denied = errorOf(await confirmedCall(s3, 'nevent_export', { kind: 'attendants', event_id: EVENT_ID }));
+    expect(denied.code).not.toBe('outcome_unknown');
+  });
+
+  it('a failure of the preview read (nothing was requested yet) is not called an unknown outcome', async () => {
+    const slow = vi.fn(async () => {
+      throw new Error('The operation was aborted due to timeout');
+    });
+    const { server } = setupAi(slow as never);
+    expect(errorOf(await server.invoke('nevent_export', { kind: 'attendants', event_id: EVENT_ID })).code).not.toBe('outcome_unknown');
+  });
+
+  it('a token minted for attendants does not export sales of the same event', async () => {
+    const { impl, calls } = routedFetch({ ...targets, [`GET ${API}/export/event/${EVENT_ID}/sales`]: { url: FILE } });
+    const { server } = setupAi(impl);
+    const token = tokenOf(await server.invoke('nevent_export', { kind: 'attendants', event_id: EVENT_ID }))!;
+    const replayed = await server.invoke('nevent_export', { kind: 'sales', event_id: EVENT_ID, confirmed: true, confirmation_token: token });
+    expect(errorOf(replayed).code).toBe('confirmation_required');
+    expect(calls.some((c) => c.url.pathname.startsWith('/export/'))).toBe(false);
+  });
+
+  it('documented behaviour: the token is stateless, so replaying it after a success within its 10 minutes creates another file', async () => {
+    const { impl, calls } = routedFetch({ ...targets, [`GET ${API}/export/event/${EVENT_ID}/attendants`]: { url: FILE } });
+    const { server } = setupAi(impl);
+    const token = tokenOf(await server.invoke('nevent_export', { kind: 'attendants', event_id: EVENT_ID }))!;
+    const args = { kind: 'attendants', event_id: EVENT_ID, confirmed: true, confirmation_token: token };
+    expect(parse(await server.invoke('nevent_export', args)).download_url).toBe(FILE);
+    expect(parse(await server.invoke('nevent_export', args)).download_url).toBe(FILE);
+    expect(calls.filter((c) => c.url.pathname.startsWith('/export/'))).toHaveLength(2);
+  });
+
+  it('the signed link never reaches the tool-call log params nor the pino logger', async () => {
+    const stored: Record<string, unknown>[] = [];
+    const store = { logToolCall: (d: Record<string, unknown>) => void stored.push(d), warmUp: async () => {}, close: async () => {} } as unknown as ToolCallLogger;
+    const pino = ['info', 'warn', 'error', 'debug'].map((level) => vi.spyOn(logger, level as 'info').mockImplementation(() => undefined));
+    const dataClient = new DataClient({ baseUrl: DATA, jwtToken: TEST_SESSION_JWT }, 'tenant-xyz');
+    const server = makeMockServer();
+    applyLoggingToServer(server as never, store, dataClient, 'u1', null);
+    registerExportTool(server as never, dataClient, API);
+    const { impl } = routedFetch({ ...targets, [`GET ${API}/export/event/${EVENT_ID}/attendants`]: { url: FILE } });
+    vi.stubGlobal('fetch', impl);
+
+    const out = parse(await confirmedCall(server, 'nevent_export', { kind: 'attendants', event_id: EVENT_ID })) as Json;
+    expect(out.download_url).toBe(FILE);
+    expect(stored.length).toBeGreaterThan(0);
+    expect(JSON.stringify(stored)).not.toMatch(/X-Amz-Signature|s3\.example\.com|abc\.xlsx/);
+    expect(JSON.stringify(pino.flatMap((spy) => spy.mock.calls))).not.toMatch(/X-Amz-Signature|s3\.example\.com|abc\.xlsx/);
   });
 });

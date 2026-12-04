@@ -17,7 +17,8 @@
  *  - Real data: GA4 export in BigQuery (`summary`...), GA4 Data API realtime. No stub.
  *  - No personal data: every block is a count or a sum; no user id, e-mail, device id or IP.
  *  - No writes. Cost: a summary runs about 15 BigQuery queries (cached 5 minutes), so the tool caps the range at
- *    31 days (nev-api allows 90) to stay under the 30 s client timeout.
+ *    31 days (nev-api allows 90) to stay under the client timeout; the call itself waits {@link TIMEOUTS.HEAVY_MS} (25 s) so the tool
+ *    answers "could not be completed or took too long" before the MCP client gives up.
  *  - Only organizations with an app analytics source (today two) have data; the rest get 404 NO_APP_ANALYTICS.
  *  - The realtime answers HTTP 200 with `status: error` when GA4 is unavailable: reported as `unavailable`.
  *
@@ -30,6 +31,7 @@ import { NeventApiError } from '../clients/base-client.js';
 import { ReadApi, unwrapEnvelope, type ReadParams } from '../clients/read-api.js';
 import { ok, err, checkMode } from './helpers.js';
 import { READ_ONLY_ANNOTATIONS, explainError, invalidRequest, rejectInapplicableParams, asRecord } from './read-support.js';
+import { TIMEOUTS } from '../config/timeouts.js';
 import { projectAppActivity, projectRealtime } from './ai-projections.js';
 import { AppActivitySchema, APP_ACTIVITY_MAX_DAYS, type AppActivityView } from '../schemas/ai-analytics.js';
 
@@ -118,14 +120,14 @@ export function registerAppActivityTool(server: McpServer, dataClient: DataClien
           return err(invalidRequest(`At most ${APP_ACTIVITY_MAX_DAYS} days per call (asked ${span + 1}). Ask in several ranges.`, 'range_too_large', 'from'));
         }
         const query: ReadParams = { from, to, eventId: params.event_id };
-        const data = unwrapEnvelope(await api.nevApi('/admin/app-activity/interaction', query));
+        const data = unwrapEnvelope(await api.nevApi('/admin/app-activity/interaction', query, TIMEOUTS.HEAVY_MS));
         if (Object.keys(asRecord(data)).length === 0) {
           return err(invalidRequest('The app activity came back empty. Try again in a moment.', 'empty_response'));
         }
         return ok({ view, from, to, ...projectAppActivity(data) });
       } catch (caught) {
         if (caught instanceof NeventApiError && caught.neventError.code === 'network_error') {
-          return err(invalidRequest('The app activity took too long to compute. Ask for a shorter range (a few days).', 'app_activity_timeout'));
+          return err(invalidRequest('The app activity could not be completed or took too long (no se pudo completar o tardó demasiado). Ask for a shorter range (a few days).', 'app_activity_timeout'));
         }
         return err(explainAppError(caught));
       }

@@ -40,6 +40,9 @@ const PHASE4: Readonly<Record<string, readonly [OperationType, boolean, boolean]
 };
 const READS = Object.entries(PHASE4).filter(([, v]) => v[0] === 'READ').map(([k]) => k);
 const WRITES = Object.entries(PHASE4).filter(([, v]) => v[0] !== 'READ').map(([k]) => k);
+/** READ for Admin / Owner sessions, but it may start a BigQuery + LLM generation: not for restricted sessions. */
+const COSTLY_READS = ['nevent_monthly_report'];
+const RESTRICTED_READS = READS.filter((name) => !COSTLY_READS.includes(name));
 /** Routes the audit rejected: they must never be called by any phase 4 file. */
 const REJECTED_ROUTES = ['/analyze', '/roi/forecast', '/ab-variants/generate', '/channel-mix', '/monthly/pdf', '/analytics/export', '/resolve'];
 
@@ -96,14 +99,25 @@ describe('classification and annotations', () => {
 });
 
 describe('who can see the tools', () => {
-  it('bearer-passthrough (support bot) sees the 7 read tools and not the export', () => {
-    for (const name of READS) expect(isToolAllowedInBearerPassthrough(name), name).toBe(true);
-    for (const name of WRITES) expect(isToolAllowedInBearerPassthrough(name), name).toBe(false);
+  it('bearer-passthrough (support bot) sees the 6 plain read tools, not the monthly report nor the export', () => {
+    for (const name of RESTRICTED_READS) expect(isToolAllowedInBearerPassthrough(name), name).toBe(true);
+    for (const name of [...COSTLY_READS, ...WRITES]) expect(isToolAllowedInBearerPassthrough(name), name).toBe(false);
   });
 
-  it('read-only OAuth clients see the 7 read tools and not the export', () => {
-    for (const name of READS) expect(isToolAllowedForReadOnlyClient(name), name).toBe(true);
-    for (const name of WRITES) expect(isToolAllowedForReadOnlyClient(name), name).toBe(false);
+  it('read-only OAuth clients see the 6 plain read tools, not the monthly report nor the export', () => {
+    for (const name of RESTRICTED_READS) expect(isToolAllowedForReadOnlyClient(name), name).toBe(true);
+    for (const name of [...COSTLY_READS, ...WRITES]) expect(isToolAllowedForReadOnlyClient(name), name).toBe(false);
+  });
+
+  it('the monthly report may start a platform-cost generation: in both exclusion sets, yet still a READ tool for normal sessions', () => {
+    expect(EXCLUDED_TOOLS_BEARER_PASSTHROUGH.has('nevent_monthly_report')).toBe(true);
+    expect(EXCLUDED_TOOLS_READONLY_CLIENT.has('nevent_monthly_report')).toBe(true);
+    expect(getToolOperationType('nevent_monthly_report')).toBe('READ');
+    for (const principalType of ['HUMAN', 'SERVICE'] as const) {
+      for (const mode of ['off', 'human'] as const) {
+        expect(isToolAllowedForSession('nevent_monthly_report', { principalType }, mode), `${principalType}/${mode}`).toBe(false);
+      }
+    }
   });
 
   it('the export is in both exclusion sets and in no write allowlist, so not even HUMAN with writes=human gets it', () => {
@@ -232,5 +246,21 @@ describe('documentation', () => {
     expect(guidance).toMatch(/Charts/);
     const index = JSON.parse(((await client.callTool({ name: 'nevent_help', arguments: {} })).content as Array<{ text: string }>)[0]!.text).guidance as string;
     for (const word of ['insights', 'Informe mensual', 'Riesgo de fuga', 'Exportar a Excel']) expect(index).toContain(word);
+  });
+
+  it('no text claims the monthly report never runs an LLM: description, help and instructions say it may start one generation', async () => {
+    const tools = (await client.listTools()).tools;
+    const description = tools.find((t) => t.name === 'nevent_monthly_report')!.description!;
+    expect(description).toMatch(/START one background generation/);
+    expect(description).toMatch(/not request many months in a loop/);
+    const help = await client.callTool({ name: 'nevent_help', arguments: { topic: 'insights' } });
+    const guidance = JSON.parse((help.content as Array<{ text: string }>)[0]!.text).guidance as string;
+    expect(guidance).toMatch(/MAY START one background generation/);
+    expect(guidance).not.toMatch(/none of them runs a new AI analysis, spends AI quota or sends anything/);
+    expect(NEVENT_MCP_INSTRUCTIONS).toMatch(/never loop over months/);
+    expect(NEVENT_MCP_INSTRUCTIONS).not.toMatch(/never run a new AI analysis\./);
+    const root = new URL('../../', import.meta.url);
+    expect(readFileSync(new URL('src/tools/ai-analytics.ts', root), 'utf8')).not.toMatch(/no LLM call and no write on the routes used here/);
+    expect(readFileSync(new URL('CHANGELOG.md', root), 'utf8')).not.toMatch(/No tool runs an LLM/);
   });
 });

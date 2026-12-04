@@ -87,7 +87,7 @@ export class WriteApi {
    * GET that belongs to a write flow (pre-flight state checks, duplicate checks).
    * Same token and refresh handling as {@link nevApi}.
    */
-  async nevApiGet(path: string, params?: Record<string, QueryParamValue>): Promise<unknown> {
+  async nevApiGet(path: string, params?: Record<string, QueryParamValue>, timeoutMs: number = TIMEOUTS.LONG_MS): Promise<unknown> {
     const token = this.dataClient.getJwtToken();
     if (!token) {
       throw new NeventApiError({
@@ -100,7 +100,7 @@ export class WriteApi {
     const client = new BaseClient({
       baseUrl: this.neventApiUrl,
       jwtToken: token,
-      timeoutMs: TIMEOUTS.LONG_MS,
+      timeoutMs,
       ...(onUnauthorized ? { onUnauthorized } : {}),
     });
     return client.get<unknown>(path, params);

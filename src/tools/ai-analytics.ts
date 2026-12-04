@@ -9,7 +9,9 @@
  *  6. nevent_monthly_report     — the monthly campaign report (aggregates)
  *
  * Every endpoint was verified on nev-api `origin/development` (9c66ebcb): tenant from the JWT, role
- * ADMIN / OWNER / SUPERADMIN, no LLM call and no write on the routes used here. Only GET goes through
+ * ADMIN / OWNER / SUPERADMIN. Five of the six tools only read stored data (no LLM call, no write). The sixth,
+ * `nevent_monthly_report`, may START one background generation (BigQuery + an AI-written narrative, saved in
+ * `monthly_reports`) when the month is not cached: see "The monthly report" below. Only GET goes through
  * `ReadApi`; `nevApiComputePost` is not used and its allow-list did not grow.
  *
  * ## Endpoints used
@@ -39,10 +41,19 @@
  *
  * ## The monthly report is a read-or-trigger GET
  *
- * With no fresh cached report nev-api answers 202 and starts one background generation (BigQuery +
- * narrative blocks, saved in `monthly_reports`). It is what opening the report in the admin does, it consumes
- * no tenant credit and nothing is sent to anyone, so it stays a READ tool; the answer says when the report is
- * still being generated so the model asks again instead of looping.
+ * With no fresh cached report nev-api (`MonthlyReportFacade.getReport`) answers 202 and starts ONE background
+ * generation per month: BigQuery queries plus the generation of the narrative blocks with an LLM, persisted in
+ * `monthly_reports`. It is what opening the report in the admin does and it debits no tenant credit, so it stays a
+ * READ tool for normal (Admin / Owner) sessions, but it can cost the platform BigQuery and LLM money. Hence:
+ *
+ *  - the month is validated BEFORE any call: not in the future and not older than {@link MONTHLY_REPORT_MAX_AGE_MONTHS}
+ *    months, counted in Europe/Madrid, so a model cannot start generations for arbitrary months;
+ *  - the tool is excluded from bearer-passthrough (the support bot) and from read-only OAuth clients
+ *    (`EXCLUDED_TOOLS_BEARER_PASSTHROUGH` / `EXCLUDED_TOOLS_READONLY_CLIENT`): a restricted session must not be able
+ *    to start platform-cost generation;
+ *  - the answer says when the report is still being generated, so the model asks again once instead of looping,
+ *    and the description tells it not to request many months in a loop;
+ *  - a report that ended in ERROR is an error answer (do not retry), a PARTIAL one carries a note and no narrative.
  *
  * @module tools/ai-analytics
  */
@@ -84,6 +95,34 @@ import {
 
 const ANOMALY_DEFAULT_LIMIT = 20;
 const VERSIONS_MAX = 50;
+
+/** Oldest month `nevent_monthly_report` accepts, counted back from the current month. */
+export const MONTHLY_REPORT_MAX_AGE_MONTHS = 24;
+
+/** Current year and month in Europe/Madrid (the time zone the platform reports in). */
+function currentMadridMonth(now: Date = new Date()): { year: number; month: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit' }).formatToParts(now);
+  const pick = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
+  return { year: pick('year'), month: pick('month') };
+}
+
+/**
+ * Refuse a month that is in the future or older than {@link MONTHLY_REPORT_MAX_AGE_MONTHS} months (Europe/Madrid),
+ * before any request: on a cache miss nev-api starts a BigQuery + LLM generation for that month.
+ *
+ * @returns an error envelope, or `null` when the month is inside the window.
+ */
+export function checkMonthlyReportWindow(year: number, month: number, now: Date = new Date()) {
+  const current = currentMadridMonth(now);
+  const age = (current.year * 12 + current.month) - (year * 12 + month);
+  if (age < 0) {
+    return invalidRequest(`${year}-${String(month).padStart(2, '0')} is in the future (current month: ${current.year}-${String(current.month).padStart(2, '0')}). Nothing was requested.`, 'future_month', 'month');
+  }
+  if (age > MONTHLY_REPORT_MAX_AGE_MONTHS) {
+    return invalidRequest(`${year}-${String(month).padStart(2, '0')} is older than ${MONTHLY_REPORT_MAX_AGE_MONTHS} months; reports are available for the last ${MONTHLY_REPORT_MAX_AGE_MONTHS} months only. Nothing was requested.`, 'month_too_old', 'month');
+  }
+  return null;
+}
 
 /**
  * Register the AI and advanced analytics read tools.
@@ -298,12 +337,15 @@ export function registerAiAnalyticsTools(server: McpServer, dataClient: DataClie
   // -------------------------------------------------------------------------
   server.tool(
     'nevent_monthly_report',
-    'Read the monthly campaign report of the organization for one month: revenue, campaigns sent, purchases influenced, ROI, health level and score, open / click / bounce / complaint rates, the comparison with the previous month and with benchmarks, the ranking of campaigns, ROI per campaign, segment analysis, detected problems, the written summary and recommendations, and the e-mail set-up checks. Aggregates only (campaign names, rates and amounts). If the report has not been generated yet Nevent starts it and this tool answers status GENERATING: wait about a minute and call it once more, do not loop. The report is only available to organizations where Nevent enabled it (otherwise: not found). The PDF is not returned (no download link exists for it): tell the user to download it from the admin panel when has_pdf is true. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: informe mensual, informe de campañas del mes, resumen mensual, ROI del mes, cierre de mes (Campañas > Informes).',
+    'Read the monthly campaign report of the organization for one month: revenue, campaigns sent, purchases influenced, ROI, health level and score, open / click / bounce / complaint rates, the comparison with the previous month and with benchmarks, the ranking of campaigns, ROI per campaign, segment analysis, detected problems, the written summary and recommendations, and the e-mail set-up checks. Aggregates only (campaign names, rates and amounts). If the report of that month is not stored yet, this call may START one background generation (data queries plus an AI-written summary, which costs Nevent resources): the tool answers status GENERATING; wait about a minute and call once more, and do not request many months in a loop. Only the last 24 months (not the future) are accepted. Not offered to the support assistant nor to read-only connections. The report is only available to organizations where Nevent enabled it (otherwise: not found). The PDF is not returned (no download link exists for it): tell the user to download it from the admin panel when has_pdf is true. Scoped to the active tenant by the session JWT. Requires the Admin or Owner role. Also known as: informe mensual, informe de campañas del mes, resumen mensual, ROI del mes, cierre de mes (Campañas > Informes).',
     MonthlyReportSchema,
     { title: 'Monthly report', ...READ_ONLY_ANNOTATIONS },
     async (params) => {
       const denied = checkMode('nevent_monthly_report');
       if (denied) return err(denied);
+      // Before any request: a cache miss starts a BigQuery + LLM generation on the platform.
+      const outOfWindow = checkMonthlyReportWindow(params.year, params.month);
+      if (outOfWindow) return err(outOfWindow);
       try {
         const raw = await api.nevApi('/campaign-reports/monthly', { year: params.year, month: params.month });
         const record = asRecord(raw);
@@ -314,6 +356,14 @@ export function registerAiAnalyticsTools(server: McpServer, dataClient: DataClie
             status: 'GENERATING',
             note: 'The report is being generated and is not ready yet. Wait about a minute and ask once more; do not retry in a loop.',
           });
+        }
+        if (record['status'] === 'ERROR') {
+          return err(
+            invalidRequest(
+              'The generation of this monthly report failed (la generación falló). Do not retry: tell the user to check the panel or contact support (no ha podido generarse; no reintentes, revisa el panel o contacta con soporte).',
+              'monthly_report_failed'
+            )
+          );
         }
         return ok({ year: params.year, month: params.month, ...projectMonthlyReport({ ...record, year: params.year, month: params.month }) });
       } catch (caught) {

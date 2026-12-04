@@ -72,7 +72,6 @@ const EXPECTED_TOOLS: readonly string[] = [
   "nevent_list_short_urls",
   "nevent_list_templates",
   "nevent_list_whatsapp_templates",
-  "nevent_monthly_report",
   "nevent_newsletter_stats",
   "nevent_paid_ads_health",
   "nevent_paid_ads_status",

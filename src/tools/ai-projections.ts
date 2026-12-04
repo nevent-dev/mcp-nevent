@@ -16,7 +16,8 @@ import { maskPiiInString } from '../pii-mask.js';
 export function num(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   if (typeof value === 'string') {
-    const parsed = Number.parseFloat(value.replace('%', '').trim());
+    // A decimal comma ('21,30%') is read as a point.
+    const parsed = Number.parseFloat(value.replace('%', '').replace(',', '.').trim());
     return Number.isFinite(parsed) ? parsed : undefined;
   }
   return undefined;
@@ -45,6 +46,11 @@ export function pickScalars(raw: unknown, keys: readonly string[], stringMax = 1
     else if (typeof value === 'string') out[key] = maskPiiInString(String(clip(value, stringMax)));
   }
   return out;
+}
+
+/** Free text clipped and with e-mails / phones masked; `undefined` when it is not a string. */
+function maskedText(value: unknown, max: number): string | undefined {
+  return typeof value === 'string' ? maskPiiInString(String(clip(value, max))) : undefined;
 }
 
 /** A list of loose maps cut to `max` rows and to the named scalar `keys`, with the real total. */
@@ -347,6 +353,7 @@ const LIST_ROWS = 15;
 /** The monthly report without the per-purchase attribution lines. Loose maps are cut to their scalar members. */
 export function projectMonthlyReport(raw: unknown): Record<string, unknown> {
   const r = asRecord(raw);
+  const partial = r['status'] === 'PARTIAL';
   const c = asRecord(r['computed']);
   const n = asRecord(r['narrative']);
   const t = asRecord(r['tenantState']);
@@ -381,13 +388,18 @@ export function projectMonthlyReport(raw: unknown): Record<string, unknown> {
     roi_by_campaign: pickRows(c['roiByCampaign'], ROI_KEYS, LIST_ROWS),
     segment_analysis: pickRows(c['segmentAnalysis'], SEGMENT_KEYS, LIST_ROWS),
     detected_problems: pickRows(c['detectedProblems'], PROBLEM_KEYS, 10, 300),
-    narrative: compact({
-      executive_summary: clip(n['blockAExecutiveSummary'], 1200),
-      ranking_analysis: clip(n['blockBRankingAnalysis'], 1200),
-      problems: clip(n['blockEProblemsNarrative'], 1200),
-      recommendations: asArray(n['blockFRecommendations']).slice(0, 6).map((x) => pick(x, ['title', 'explanation', 'expectedResult', 'priority'])),
-      objectives: asArray(n['blockFObjectives']).slice(0, 6).map((x) => pick(x, ['description', 'currentValue', 'targetValue'])),
-    }),
+    // A PARTIAL report has no usable written part: the figures are returned, the narrative is not.
+    ...(partial
+      ? { note: 'The report is partial: the figures above are available but the written summary and recommendations could not be generated. Do not retry; the user can check the panel.' }
+      : {
+          narrative: compact({
+            executive_summary: maskedText(n['blockAExecutiveSummary'], 1200),
+            ranking_analysis: maskedText(n['blockBRankingAnalysis'], 1200),
+            problems: maskedText(n['blockEProblemsNarrative'], 1200),
+            recommendations: asArray(n['blockFRecommendations']).slice(0, 6).map((x) => pickScalars(x, ['title', 'explanation', 'expectedResult', 'priority'], 400)),
+            objectives: asArray(n['blockFObjectives']).slice(0, 6).map((x) => pickScalars(x, ['description', 'currentValue', 'targetValue'], 400)),
+          }),
+        }),
     setup: pickScalars(t, TENANT_STATE_KEYS, 40),
   });
 }

@@ -54,7 +54,7 @@ export class ReadApi {
   ) {}
 
   /** GET against nev-api with the session's current token. */
-  async nevApi(path: string, params?: ReadParams): Promise<unknown> {
+  async nevApi(path: string, params?: ReadParams, timeoutMs: number = TIMEOUTS.LONG_MS): Promise<unknown> {
     const token = this.dataClient.getJwtToken();
     if (!token) {
       throw new NeventApiError({
@@ -70,7 +70,7 @@ export class ReadApi {
     const client = new BaseClient({
       baseUrl: this.neventApiUrl,
       jwtToken: token,
-      timeoutMs: TIMEOUTS.LONG_MS,
+      timeoutMs,
       ...(onUnauthorized ? { onUnauthorized } : {}),
     });
     return client.get<unknown>(path, params);
