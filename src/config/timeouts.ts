@@ -44,6 +44,13 @@ export const TIMEOUTS = {
   LONG_MS: 30_000,
 
   /**
+   * Wait for the heavy computations whose own answer we still want to give (export, app activity):
+   * shorter than LONG_MS so the tool reports "unknown outcome / too long" before the MCP client's
+   * own 30 s limit gives up on the whole call.
+   */
+  HEAVY_MS: 25_000,
+
+  /**
    * Short timeout for authentication and token management calls.
    * These must fail fast to avoid stalling the tool response chain.
    * Used by: switch_tenant, refreshAccessToken, OAuth token endpoints.

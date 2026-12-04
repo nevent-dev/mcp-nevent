@@ -43,6 +43,8 @@ const ALWAYS_OUT = [
   'nevent_export_coupons',
   // Contact-level list (masked registrants): not for the support bot (coverage phase 3).
   'nevent_list_registrations',
+  // May start a BigQuery + LLM generation per month (platform cost): not for the support bot (phase 4 review).
+  'nevent_monthly_report',
 ];
 
 const allTools = Object.keys(TOOL_OPERATIONS);

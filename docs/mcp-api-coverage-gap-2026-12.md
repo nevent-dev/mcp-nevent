@@ -91,19 +91,30 @@ Hallazgos del contraste con nev-api `origin/development`, a vigilar en el backen
 
 ## Fase 4 — IA y analítica avanzada (lectura)
 
-| Tool propuesta | Endpoints |
-|---|---|
-| `nevent_churn_risk` | `/ai/predictive/churn/high-risk`, `channel-mix/{segmentId}` |
-| `nevent_best_send_time` | `/ai/strategy/send-time` |
-| `nevent_campaign_benchmark` | `/campaign-analytics/benchmark`, `/{id}/pulse`, `/{id}/analyze` |
-| `nevent_roi_forecast` | `/ai/roi/forecast/{campaignId}` |
-| `nevent_anomalies` | `/ai/anomalies` |
-| `nevent_generate_ab_variants` | `/ai/ab-variants/generate` |
-| `nevent_analyze_template` | `/templates/{id}/analyze`, `/versions` |
-| `nevent_monthly_report` | `/campaign-reports/monthly[/pdf]` |
-| `nevent_app_activity` (`view`: summary, realtime) | data-api `/analytics/app-activity`, `/app-activity/realtime` |
-| `nevent_analytics_export` | data-api `/analytics/export` (XLSX) |
-| `nevent_export` | `/export/event/{id}/attendants`, `/sales`, `/export/segment/{id}/members` |
+> **Estado: implementada** (PR `feat/mcp-coverage-phase4-ai-analytics`, 96 → 104 tools). Contraste con nev-api `origin/development` (9c66ebcb, 2026-12-04) y nev-data-api (a8c18ff0).
+
+| Tool propuesta | Endpoints | Resultado |
+|---|---|---|
+| `nevent_churn_risk` (READ) | `GET /ai/predictive/churn/high-risk` | ✅ lectura de predicciones **ya guardadas** (job nocturno, máx. 1000 contactos por tenant, validez 7 días; reglas, sin LLM). Devuelve recuentos por nivel, frecuencia de motivos y distribución de puntuación; los contactos (solo `userId`) únicamente en sesiones Admin / Owner (`shouldMaskPersonalData()`, fail-closed). **`channel-mix/{segmentId}` descartado**: es un **stub** (cuotas fijas EMAIL 0,60 / SMS 0,20 / PUSH 0,15 / WHATSAPP 0,05 para cualquier segmento, `sampleSize` 0) y además **guarda una fila por llamada**, incluso con un id inexistente |
+| `nevent_best_send_time` (READ) | `GET /ai/strategy/send-time`, `/send-time/analysis` | ✅ vistas `recommendation` y `breakdown` (tasa de apertura por hora y por día). Con `confidence` 0 nev-api responde el martes 10:00 por defecto: la tool lo marca como tal |
+| `nevent_campaign_benchmark` (READ) | `GET /campaign-analytics/benchmark`, `/{id}/pulse` | ✅ vistas `benchmark` (las tasas llegan como texto «21.30%»: se convierten) y `pulse`. **`POST /{id}/analyze` descartado**: borra los insights guardados, llama a Gemini sin medir ni limitar (hasta 120 s) y escribe insights, puntuación de plantilla y anomalías |
+| `nevent_roi_forecast` | `POST /ai/roi/forecast/{campaignId}` | ❌ **descartada**: es un POST (no GET) que guarda una fila `roi_forecasts` por llamada y, con menos de 5 campañas, devuelve medias fijas (21,0 % apertura, 2,5 % clic). Existen lecturas hermanas (`GET /ai/roi/forecasts`, `/accuracy`, `/benchmark`) que quedan para una fase posterior |
+| `nevent_anomalies` (READ) | `GET /ai/anomalies`, `/stats`, `/campaign/{id}`, `/severity/{s}` | ✅ cuatro vistas; **`POST /{id}/resolve` no se expone** (escribe). Listas sin paginar en el backend: se recortan aquí |
+| `nevent_generate_ab_variants` | `POST /ai/ab-variants/generate` | ❌ **descartada**: guarda experimento y variantes, **descuenta cuota de generaciones de IA** del tenant y encadena 2-4 generaciones LLM (minutos, supera los 30 s del cliente). Sus lecturas (`GET /experiments`, `/variants/{id}`) quedan para más adelante |
+| `nevent_analyze_template` → **`nevent_template_history`** (READ) | `GET /templates/{id}/versions`, `/analyses`, `/analyses/latest` | ✅ renombrada: **`POST /templates/{id}/analyze` descartado** (Gemini sin medir, guarda un análisis por llamada, puede pasar de 30 s); se leen los análisis ya guardados. Las versiones se devuelven sin HTML / MJML |
+| `nevent_monthly_report` (READ) | `GET /campaign-reports/monthly` | ✅ agregados. Es un GET «lee o dispara»: sin informe en caché, nev-api responde 202 y lanza una generación (BigQuery + Gemini del propio Nevent, sin cuota del tenant, se guarda en `monthly_reports`); la tool responde `GENERATING`. Solo para tenants con la funcionalidad activada (si no, 404). **`/monthly/pdf` descartado**: devuelve los bytes del PDF (no hay URL) y solo si el informe está COMPLETE; se indica `has_pdf` y descargarlo desde el admin. Decisión (agregados, sin personas): el informe se queda disponible también para el bot de soporte y clientes de solo lectura |
+| `nevent_app_activity` (READ) | nev-api `GET /admin/app-activity/interaction`, `/realtime` (proxy de nev-data-api `POST /analytics/app-activity[/realtime]`) | ✅ vistas `summary` y `realtime`. Se usa el proxy de nev-api (rol, `MODULE_SUPERAPP`, tope de 90 días, propiedad del evento, enriquecimiento) en lugar de los POST de nev-data-api; sin personas (todo son recuentos). BigQuery facturable (~15 consultas, caché 5 min): rango máximo de 31 días. Solo dos tenants tienen fuente de datos de la app (HOLIKA, Boombastic: `appAnalyticsSources.ts`); el resto recibe un mensaje explicativo |
+| `nevent_analytics_export` | nev-data-api `POST /analytics/export` | ❌ **descartada**: devuelve el XLSX en bytes (no URL), vuelca columnas arbitrarias de ~40 tablas (incluye `tickets`, `purchases`, `user_tenants`: e-mails y nombres), escribe un registro de auditoría y lanza un job de BigQuery por llamada |
+| `nevent_export` (**WRITE**) | `GET /export/event/{id}/attendants`, `/sales`, `/export/segment/{id}/members` | ✅ **WRITE**, no READ (a diferencia del export de cupones): cada llamada **sube un XLSX a S3** (sin caducidad en el código), escribe auditoría y devuelve una URL firmada de **10 minutos**, sin límite de filas; contiene nombres, e-mails, teléfonos, fecha de nacimiento y, en segmentos, el DNI y redes sociales. `confirmed` + `confirmation_token` obligatorios (la vista previa lee el evento / segmento, lo nombra y falla antes de pedir permiso si el id no existe), solo URL + caducidad (el nº de filas no está disponible), fuera del bot de soporte y de clientes de solo lectura (`EXCLUDED_*`) y de modo solo lectura. No es XLSX/CSV a elección: el backend solo genera XLSX |
+
+Hallazgos del contraste con el backend, a vigilar:
+- `GET /ai/predictive/channel-mix/{segmentId}` guarda en `channel_mix_results` cualquier `segmentId` sin validar que exista ni sea del tenant; `GET /ai/predictive/churn/{userId}` calcula y guarda una predicción y no comprueba que el usuario sea del tenant.
+- `POST /campaign-analytics/{id}/analyze` borra los insights **antes** de llamar a Gemini: si falla, el resultado previo se pierde y responde 404. Gemini se llama directo (`GeminiClient`) en `analyze`, `TemplateReviewAgent` y `MonthlyReportNarrativeService`: ni `checkCanGenerateAI` ni registro de uso.
+- `CampaignPulseFacade`: `templateId` se rellena con el id de la campaña y `templatePerformance.campaignsUsed` cuenta todo el índice del tenant (`countByTenantId`); `GET /campaign-analytics/benchmark` formatea las tasas como cadenas.
+- `POST /ai/strategy/{id}/dismiss` escribe antes de comprobar el tenant. `GET /ai/ab-variants/experiments/{id}` devuelve el MJML completo de cada variante.
+- Los tres exports: sin tope de filas, objeto S3 sin borrado en el código, el XLSX de segmentos incluye `fiscalId`; el texto de Swagger dice CSV pero solo existe XLSX.
+- nev-data-api `/analytics/export`: `SENSITIVE_COLUMNS` solo se aplica a `user_campaign_history`; el ejemplo del propio código exporta `email` y `name`. `POST /analytics/app-activity/realtime` responde **200** con `status:'error'` cuando GA4 no está disponible.
+- `GET /campaign-reports/monthly/pdf` documenta 202 para un informe PARCIAL pero responde 404.
 
 ## Fase 5 — Bandeja, chatbot, fidelización, integraciones, paid media
 

@@ -71,6 +71,9 @@ import { registerNewsletterTools } from './tools/newsletters.js';
 import { registerSendingSetupTool } from './tools/sending-setup.js';
 import { registerRegistrationReadTools } from './tools/registrations-read.js';
 import { registerRegistrationOpsTools } from './tools/registrations-ops.js';
+import { registerAiAnalyticsTools } from './tools/ai-analytics.js';
+import { registerAppActivityTool } from './tools/app-activity.js';
+import { registerExportTool } from './tools/data-export.js';
 import { registerCampaignHealthTools } from './tools/campaign-health.js';
 import { registerPaidMediaTools } from './tools/paid-media.js';
 import { registerShortUrlTools } from './tools/short-urls.js';
@@ -323,6 +326,13 @@ function registerAllTools(server: McpServer, deps: ToolRegistrationDeps): void {
     registerSendingSetupTool(server, dataClient, neventApiUrl);
     registerRegistrationReadTools(server, dataClient, neventApiUrl);
     registerRegistrationOpsTools(server, dataClient, neventApiUrl);
+
+    // Coverage phase 4 (AI and advanced analytics): churn risk, best send time, benchmark, anomalies, template
+    // history, monthly report and event app activity (all READ), plus the export of personal data to a
+    // spreadsheet (WRITE: it stores a file; not offered to the support bot nor to read-only clients).
+    registerAiAnalyticsTools(server, dataClient, neventApiUrl);
+    registerAppActivityTool(server, dataClient, neventApiUrl);
+    registerExportTool(server, dataClient, neventApiUrl);
   }
 
   // Sprint 2: MongoDB-backed tools — registered when mongoUri is provided

@@ -36,6 +36,7 @@ Available topics:
 - **audience** — Audience reach, custom fields, labels, contact edits, segment maintenance and import status guide
 - **actions** — Tools that change things (campaign actions, event lifecycle, invitations, tickets, coupons, assistant content): confirmation rules and what each one does
 - **channels** — WhatsApp templates and cost, push to the whole app, SMS resend, newsletter figures, landing registrations and the e-mail sending setup: what each tool does, what it costs and when it asks for confirmation
+- **insights** — AI and advanced analytics (churn risk, best send time, benchmark, anomalies, template history, monthly report, event app activity) and the Excel export of people: what each tool reads, what was left out and how to chart the series
 
 Call nevent_help with topic="<name>" for detailed guidance on any category.
 
@@ -70,6 +71,14 @@ Users speak in the names of the admin panel (Spanish or English). Map them like 
 | Newsletters (Audiencia > Newsletters) | boletín, suscriptores, formulario de suscripción, altas y bajas | nevent_newsletter_stats — topic channels |
 | Registros pendientes de aprobación (Contenido > Experiencias) | solicitudes de inscripción, aprobar o rechazar registros desde la landing | nevent_list_registrations, nevent_review_registrations — topic channels |
 | Envío de emails (Ajustes) | remitente, dominio propio, DKIM / SPF / DMARC, verificación de dominio | nevent_sending_setup — topic channels |
+| Riesgo de fuga / abandono (Audiencia) | contactos en riesgo, churn, fans que se enfrían | nevent_churn_risk — topic insights |
+| Mejor hora de envío (Campañas > Estrategia) | cuándo enviar, horario óptimo, mejor día | nevent_best_send_time — topic insights |
+| Benchmark / salud de la campaña (Campañas > Analytics) | comparativa con la media, rendimiento frente a la plataforma | nevent_campaign_benchmark — topic insights |
+| Anomalías (Campañas > Analytics) | alertas de campaña, picos y caídas | nevent_anomalies — topic insights |
+| Historial y análisis de plantilla (Contenido > Plantillas) | versiones de la plantilla, puntuación, calidad del email | nevent_template_history — topic insights |
+| Informe mensual (Campañas > Informes) | resumen del mes, ROI del mes, cierre de mes | nevent_monthly_report — topic insights |
+| Actividad de la app (Contenido > App) | uso de la app del evento, superapp, usuarios en tiempo real | nevent_app_activity — topic insights |
+| Exportar a Excel (Experiencias, Segmentos) | exportar asistentes, ventas o miembros de un segmento, lista de invitados | nevent_export — topic insights |
 | Analytics (Campañas > Analytics) | informes, estadísticas, métricas | nevent_analytics_query, nevent_campaign_report — topic analytics |
 | Paid Ads | anuncios, publicidad de pago, Meta/Google/TikTok Ads | topic paid_media |
 | Experiencias / Eventos (Contenido) | eventos, entradas, asistentes, lineup, valoraciones | nevent_list_events, nevent_get_event, nevent_event_sales_provenance — topic events |
@@ -165,6 +174,12 @@ nevent_list_registrations(event_id) → nevent_review_registrations(action=appro
 
 ## 27. "Why can't I send from my own domain?"
 nevent_sending_setup(view=campaign_options) for the blockers per sender → nevent_sending_setup(view=domain, domain_id) for the DNS records and what each should say.
+
+## 28. "When should I send, and how did the campaign go against the average?"
+nevent_best_send_time(view=breakdown) for the open rate per hour and per day (chart them); nevent_campaign_benchmark(view=pulse, campaign_id) for one campaign against the average and the platform. A confidence of 0 in the recommendation means there was no data: say it is a default.
+
+## 29. "Give me the attendees as an Excel"
+nevent_export(kind=attendants, event_id) WITHOUT confirmed → it says the file will hold personal data → only after the user's yes repeat with confirmed=true and the confirmation_token of the preview (it names the event or segment) → give the link (valid 10 minutes) to the user; never open it.
 `.trim();
 
 const HELP_ERRORS = `
@@ -535,6 +550,30 @@ If a send times out or fails at the network / server level the answer is outcome
 ## Roles required: ADMIN | OWNER | SUPERADMIN (push also needs the app module in the plan)
 `.trim();
 
+const HELP_INSIGHTS = `
+# AI and Advanced Analytics Guide
+
+All of them need the Admin or Owner role and act on the organization of the session. They READ figures that Nevent already stored or computes from data: none of them runs a new AI analysis on request, spends the organization's AI quota or sends anything. The one exception in cost is the monthly report, which may start one background generation (data queries plus an AI-written summary) per month when it is not stored yet.
+
+## Tools
+- nevent_churn_risk(risk_level?, limit?) — contacts likely to disengage: counts per risk level, how often each reason appears and the score distribution. Admin / Owner sessions also get the top contacts (ids to look up with nevent_get_contact); restricted sessions only the counts. The predictions come from a nightly job (max 1000 contacts per organization, valid 7 days): empty is normal, nothing is computed on demand
+- nevent_best_send_time(view=recommendation|breakdown) — best day and hour from the last 90 days of campaigns; confidence 0 = no data, the answer is a generic default (Tuesday 10:00). breakdown: open rate per hour and per weekday
+- nevent_campaign_benchmark(view=benchmark|pulse, campaign_id?) — own 90-day averages; pulse: one campaign against that average and the Nevent platform median, health score, anomalies and stored insights
+- nevent_anomalies(view=list|stats|campaign|severity, campaign_id?, severity?, limit?) — unusual campaign results. Resolving them is done in the admin panel
+- nevent_template_history(template_id, view=versions|analyses|latest_analysis) — saved versions (no HTML) and the stored quality analyses with scores. Running a new analysis is done in the template editor (it spends AI quota)
+- nevent_monthly_report(year, month) — aggregates of the month (last 24 months, not the future). If the month is not stored yet it MAY START one background generation (data + AI narrative, a cost for Nevent): GENERATING = being built, ask once more after about a minute and do not request many months in a loop. ERROR = the generation failed: do not retry. PARTIAL = figures without the written summary. Not available to the support assistant nor to read-only connections. Only for organizations where Nevent enabled it. The PDF cannot be returned: say to download it from the admin panel when has_pdf is true
+- nevent_app_activity(view=summary|realtime, from?, to?, event_id?) — event app usage (max 31 days; a day runs 06:00 to 06:00). coverage.missing_days are not zero, they are not loaded yet. Only organizations with the app connected have data
+- nevent_export(kind=attendants|sales|segment_members, event_id | segment_id, confirmed) — Excel WITH personal data; not available to the support assistant nor to read-only connections. First call without confirmed (it names the target and returns a confirmation_token), user's yes, then confirmed=true with that token; the link lasts 10 minutes. No row count is available
+
+## Charts
+Series are arrays of small objects: by_hour [{hour, open_rate_pct}], by_day, series [{metric, value}], by_severity [{severity, count}], daily_events [{date, events, complete}], hourly_profile [{hour, events, peak_active_users}], by_minute [{minutes_ago, active_users}], risk_score_distribution [{from, to, contacts}]. Draw them as given; do not invent points for missing days.
+
+## Not exposed on purpose
+A new AI analysis of a campaign or template, the ROI forecast, A/B variant generation and the channel-mix recommendation (they write, spend AI quota or return fixed example numbers), the monthly PDF, and the generic analytics export (arbitrary columns with personal data).
+
+## Roles required: ADMIN | OWNER | SUPERADMIN (the app activity also needs the app module in the plan)
+`.trim();
+
 const HELP_PAID_MEDIA = `
 # Paid Media Tools Guide
 
@@ -660,7 +699,7 @@ Maximum decoded size: 5 MB.
 
 type HelpTopic = 'workflows' | 'errors' | 'tenants' | 'analytics' | 'segments' |
   'campaigns' | 'templates' | 'deliverability' | 'paid_media' | 'short_urls' | 'media' | 'events' |
-  'contacts' | 'audience' | 'actions' | 'channels';
+  'contacts' | 'audience' | 'actions' | 'channels' | 'insights';
 
 function getHelpContent(topic?: string): string {
   switch (topic as HelpTopic | undefined) {
@@ -680,6 +719,7 @@ function getHelpContent(topic?: string): string {
     case 'audience':      return HELP_AUDIENCE;
     case 'actions':       return HELP_ACTIONS;
     case 'channels':      return HELP_CHANNELS;
+    case 'insights':      return HELP_INSIGHTS;
     default:              return HELP_INDEX;
   }
 }
@@ -707,11 +747,12 @@ const HelpSchema = {
       'audience',
       'actions',
       'channels',
+      'insights',
     ])
     .optional()
     .describe(
       'Topic to get guidance on. Omit to get an index of all available topics. ' +
-      'Values: workflows | errors | tenants | analytics | segments | campaigns | templates | deliverability | paid_media | short_urls | media | events | contacts | audience | actions | channels'
+      'Values: workflows | errors | tenants | analytics | segments | campaigns | templates | deliverability | paid_media | short_urls | media | events | contacts | audience | actions | channels | insights'
     ),
 };
 
