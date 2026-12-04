@@ -8,7 +8,7 @@
  *  3. nevent_paid_organic       — READ:  /api/ads/{provider}/organic/capability, /profiles, /profiles/{id}/summary, /posts
  *  4. nevent_get_paid_ad_insights — READ: /api/ads/{provider}/ads/{adId}/insights
  *
- * The audience upload (`nevent_sync_ad_audience`) is deferred: see docs/mcp-api-coverage-gap-2026-12.md.
+ *  5. nevent_sync_ad_audience   — DELETE: POST /api/ads/{provider}/audiences/sync?segmentId=
  *
  * @module schemas/paid-media-extra
  */
@@ -51,4 +51,12 @@ export const PaidAdInsightsSchema = {
   ad_id: safeId('ad').describe('Provider ad ID (from nevent_list_paid_ads).'),
   from: isoDate.optional().describe('First day (YYYY-MM-DD). Default: 7 days ago.'),
   to: isoDate.optional().describe('Last day (YYYY-MM-DD), inclusive. Default: today.'),
+};
+
+/** Input schema for `nevent_sync_ad_audience`. */
+export const SyncAdAudienceSchema = {
+  provider,
+  segment_id: safeId('segment').describe('The Nevent segment to upload as a custom audience (from nevent_list_segments).'),
+  confirmed: z.boolean().optional().describe('Must be true to upload, and only after the user explicitly agreed to send THIS segment\'s contact data to THIS ad provider, having been shown the warning of the preview (data leaves Nevent and cannot be recalled, contacts unsubscribed from e-mail are included, automatic re-sync, their responsibility for consent). Without it nothing is sent and the tool answers with the preview.'),
+  confirmation_token: z.string().trim().max(200).optional().describe('The confirmation_token of the preview, unchanged. Required together with confirmed=true; valid 10 minutes, single use; refused if the segment size or the audience state changed.'),
 };

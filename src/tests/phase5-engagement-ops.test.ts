@@ -240,6 +240,74 @@ describe('paid media extras', () => {
     expect(text).toContain('Cartel');
     expect(text).not.toMatch(/Pepe|ajeno/);
   });
+
+  const SEG = 'seg1';
+  const syncRoutes = (size: number | undefined = 1200) => ({
+    [`GET ${API}/api/ads/meta/audiences/capability`]: { supported: true, connected: true, needsTos: false },
+    [`GET ${API}/segments/${SEG}`]: { id: SEG, name: 'Compradores 2026', estimatedCount: size },
+    [`GET ${API}/api/ads/meta/audiences`]: [{ segmentId: SEG, status: 'READY', updatedAt: 'u1' }],
+    [`POST ${API}/api/ads/meta/audiences/sync`]: status(202, { runId: null, status: 'PENDING' }),
+  });
+
+  it('sync: the preview names the data, the unsubscribed gap and the size; nothing is sent without the token', async () => {
+    const { impl, calls } = routedFetch(syncRoutes());
+    const { server } = setupPhase5(impl);
+    const error = errorOf(await server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG }));
+    expect(error.code).toBe('confirmation_required');
+    for (const phrase of ['1200', 'personal data', 'unsubscribed', 'unhashed', 'REPLACED', 'Compradores 2026']) expect(error.message).toContain(phrase);
+    // The warning the model must show to the user, in Spanish and English: data leaves Nevent, cannot be recalled, unsubscribed included, automatic re-sync, lawful basis.
+    for (const phrase of ['SHOW THE USER THIS WARNING', 'SALEN de Nevent hacia meta', 'NO puede recuperarlos', 'se dieron de baja del e-mail', 'cada pocas horas', 'base legal y consentimiento', 'LEAVE Nevent for meta', 'CANNOT recall', 'unsubscribed from e-mail', 're-synced automatically', 'lawful basis']) {
+      expect(error.message, phrase).toContain(phrase);
+    }
+    expect(errorOf(await server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG, confirmed: true })).message).toContain('confirmation_token');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('sync: confirmed uploads with the segment id as a query parameter; a changed segment size needs a new preview', async () => {
+    const ok1 = routedFetch(syncRoutes());
+    const out = parse(await previewThenConfirm(setupPhase5(ok1.impl).server, 'nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG })) as Json;
+    expect(ok1.calls.find((c) => c.method === 'POST')!.url.searchParams.get('segmentId')).toBe(SEG);
+    expect(out).toMatchObject({ done: true, status: 'PENDING', contacts: 1200 });
+
+    let size = 1200;
+    const routes = syncRoutes();
+    routes[`GET ${API}/segments/${SEG}`] = (() => ({ id: SEG, name: 'x', estimatedCount: size })) as never;
+    const changing = routedFetch(routes);
+    const { server } = setupPhase5(changing.impl);
+    const token = tokenOf(await server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG }))!;
+    size = 5000;
+    const refused = errorOf(await server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG, confirmed: true, confirmation_token: token }));
+    expect(refused.message).toContain('1200 → 5000');
+    expect(changing.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('sync: refuses a segment whose size Nevent does not report (an empty one would delete the audience)', async () => {
+    const routes = syncRoutes();
+    routes[`GET ${API}/segments/${SEG}`] = { id: SEG, name: 'x' } as never;
+    const r = routedFetch(routes);
+    expect(errorOf(await setupPhase5(r.impl).server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG })).code).toBe('segment_size_unknown');
+    expect(r.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('a token minted for another user does not execute', async () => {
+    const r = routedFetch(syncRoutes());
+    const a = setupPhase5(r.impl).server;
+    const token = tokenOf(await a.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG }))!;
+    const otherJwt = `h.${Buffer.from(JSON.stringify({ sub: 'someone-else', tenantId: 'tenant-xyz' })).toString('base64url')}.s`;
+    const b = setupPhase5(r.impl, otherJwt).server;
+    expect(errorOf(await b.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG, confirmed: true, confirmation_token: token })).code).toBe('confirmation_required');
+    expect(r.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('sync: refuses an empty segment (it would delete the audience), an unsupported provider and a missing terms acceptance', async () => {
+    const empty = routedFetch(syncRoutes(0));
+    expect(errorOf(await setupPhase5(empty.impl).server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG })).code).toBe('empty_segment');
+    const unsupported = routedFetch({ [`GET ${API}/api/ads/tiktok/audiences/capability`]: { supported: false, connected: false, message: 'No disponible' } });
+    expect(errorOf(await setupPhase5(unsupported.impl).server.invoke('nevent_sync_ad_audience', { provider: 'tiktok', segment_id: SEG })).code).toBe('audience_sync_unavailable');
+    const tos = routedFetch({ [`GET ${API}/api/ads/meta/audiences/capability`]: { supported: true, connected: true, needsTos: true } });
+    expect(errorOf(await setupPhase5(tos.impl).server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG })).code).toBe('tos_required');
+    expect([...empty.calls, ...unsupported.calls, ...tos.calls].some((c) => c.method === 'POST')).toBe(false);
+  });
 });
 
 describe('short URL extras', () => {

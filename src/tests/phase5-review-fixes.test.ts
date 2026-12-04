@@ -66,6 +66,10 @@ describe('a replayed confirmed call is refused by every tool that claims a token
   const event = 'b'.repeat(24);
   const own = { operatingCountry: 'ES', timeZone: 'Europe/Madrid', reportingCurrency: 'EUR', communicationLanguage: 'es' };
   const routes = () => ({
+    [`GET ${API}/api/ads/meta/audiences/capability`]: { supported: true, connected: true, needsTos: false },
+    [`GET ${API}/segments/seg1`]: { id: 'seg1', name: 'Compradores', estimatedCount: 1200 },
+    [`GET ${API}/api/ads/meta/audiences`]: [{ segmentId: 'seg1', status: 'READY', updatedAt: 'u1' }],
+    [`POST ${API}/api/ads/meta/audiences/sync`]: { runId: null, status: 'PENDING' },
     [`GET ${API}/ai/handoff/conversations`]: [{ id: 'c1', channel: 'WEB', state: 'HUMAN' }],
     [`POST ${API}/ai/handoff/conversations/c1/reply`]: { outcome: 'SENT' },
     [`POST ${API}/ai/handoff/conversations/c1/resolve`]: {},
@@ -90,6 +94,7 @@ describe('a replayed confirmed call is refused by every tool that claims a token
     ['nevent_reply_conversation', { action: 'takeover', thread_key: 'th-1' }, (m, u) => m === 'POST' && u.endsWith('/ai/handoff/takeover')],
     ['nevent_reply_conversation', { action: 'takeover', conversation_id: 'ig1' }, (m, u) => m === 'POST' && u.endsWith('/ig1/takeover')],
     ['nevent_moderate_instagram_comment', { action: 'hide', comment_id: 'cm1' }, (m, u) => m === 'POST' && u.endsWith('/cm1/hide')],
+    ['nevent_sync_ad_audience', { provider: 'meta', segment_id: 'seg1' }, (m, u) => m === 'POST' && u.endsWith('/audiences/sync')],
     ['nevent_delete_short_url', { id }, (m) => m === 'DELETE'],
     ['nevent_update_regional_settings', { time_zone: 'Europe/Lisbon' }, (m) => m === 'PUT' && true],
     ['nevent_event_complement', { event_id: event, complement: true }, (m, u) => m === 'PUT' && u.endsWith('/complement')],

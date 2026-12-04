@@ -39,7 +39,7 @@ describe('tool registry consistency', () => {
     const client = await connectFullSession();
     const { tools } = await client.listTools();
     expect(getToolCount(FULL)).toBe(tools.length);
-    expect(tools.length).toBe(124);
+    expect(tools.length).toBe(125);
     await client.close();
   });
 
