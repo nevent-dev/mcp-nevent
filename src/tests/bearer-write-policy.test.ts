@@ -48,6 +48,8 @@ const ALWAYS_OUT = [
   // What fans wrote (inbox, Instagram comments): not for the support bot (coverage phase 5).
   'nevent_list_inbox_threads',
   'nevent_instagram_comments',
+  // Money movements of a contact (cashless wallet): not for the support bot (phase 5 review).
+  'nevent_wallet_movements',
 ];
 
 const allTools = Object.keys(TOOL_OPERATIONS);

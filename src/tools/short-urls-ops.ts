@@ -7,7 +7,8 @@
  *    deactivated link still holds its code (unique index), contrary to the OpenAPI text.
  *  - `GET /{code}/reconcile/stats` and `POST /{code}/reconcile`: **the backend does not check that the parent link belongs to the caller's organization**
  *    (security finding: any admin can read another organization's click totals by code). The tools therefore look the link up in the
- *    organization's own list first and refuse a code that is not a parent link of this organization. Reconcile only overwrites the stored
+ *    organization first (`GET /{code}/campaign-metrics?days=1&topN=1`, which checks tenant and isParent; the list cannot be used because its `search` does not match
+ *    short codes and it leaves out system-managed links) and refuse a code that is not a parent link of this organization. Reconcile only overwrites the stored
  *    `click_count` with the real count (idempotent); `stats` covers the children only, `reconcile` also fixes the parent.
  *  - `DELETE /{id}`: a SOFT delete (`isActive=false`), 204. No cascade: the per-user links of a parent stay active. Links already shared (emails, QR codes) stop
  *    redirecting (inactive links are refused by `validateAndGetActiveShortUrl`; the redirect itself is not in nev-api). Reversible with `nevent_update_short_url`
@@ -20,8 +21,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { DataClient } from '../clients/data-client.js';
 import type { ShortUrlClient } from '../clients/short-url-client.js';
+import { NeventApiError } from '../clients/base-client.js';
 import { ok, err, toErrorEnvelope, checkMode } from './helpers.js';
-import { READ_ONLY_ANNOTATIONS, invalidRequest, asArray, asRecord, pick, clip } from './read-support.js';
+import { READ_ONLY_ANNOTATIONS, invalidRequest, asRecord, pick, clip } from './read-support.js';
 import { confirmationRequired, auditAction } from './ops-support.js';
 import { confirmationIdentity, evaluateConfirmation, claimConfirmationToken, TOKEN_ALREADY_USED_MESSAGE, fingerprint } from './confirmation-token.js';
 import { ShortUrlHealthSchema, ReconcileShortUrlSchema, DeleteShortUrlSchema } from '../schemas/short-urls-ops.js';
@@ -34,16 +36,23 @@ import { ShortUrlHealthSchema, ReconcileShortUrlSchema, DeleteShortUrlSchema } f
  * @param dataClient     - The session's `DataClient` (confirmation identity).
  */
 export function registerShortUrlOpsTools(server: McpServer, shortUrlClient: ShortUrlClient, dataClient: DataClient): void {
-  /** The parent link `code` of THIS organization, or `undefined` (the backend does not check ownership on reconcile). */
-  async function ownParent(code: string): Promise<Record<string, unknown> | undefined> {
-    for (let page = 0; page < 5; page++) {
-      const list = asRecord(await shortUrlClient.listShortUrls({ search: code, page, pageSize: 50 }));
-      const items = asArray(list['items']).map((i) => asRecord(i));
-      const found = items.find((i) => i['shortCode'] === code && i['isParent'] === true);
-      if (found !== undefined) return found;
-      if (items.length < 50) return undefined;
+  /**
+   * Whether `code` is a parent (campaign) link of THIS organization. The backend does not check it on reconcile.
+   *
+   * The organization's list is NOT a usable probe (verified on nev-api origin/development): `search` matches the title
+   * and the destination URL only, never the short code, and the list without `search` leaves out system-managed links and
+   * pages by creation date. `GET /{code}/campaign-metrics` checks exactly what is needed: the code exists (404), it belongs
+   * to the caller's tenant and it is a parent (both IllegalArgumentException -> 400). `days=1` and `topN=1` keep it cheap.
+   * Any other failure (401, 403, 5xx, timeout) is NOT a "not found": it propagates.
+   */
+  async function ownParent(code: string): Promise<boolean> {
+    try {
+      await shortUrlClient.getCampaignMetrics(code, 1, 1);
+      return true;
+    } catch (caught) {
+      if (caught instanceof NeventApiError && (caught.neventError.type === 'not_found' || caught.neventError.type === 'invalid_request')) return false;
+      throw caught;
     }
-    return undefined;
   }
   const notOwn = invalidRequest('That short code is not a campaign (parent) link of this organization. Find it with nevent_list_short_urls.', 'parent_link_not_found', 'short_code');
 
@@ -59,7 +68,7 @@ export function registerShortUrlOpsTools(server: McpServer, shortUrlClient: Shor
         if (params.view === 'code_available') {
           return ok({ view: params.view, short_code: params.short_code, available: await shortUrlClient.isShortCodeAvailable(params.short_code) });
         }
-        if ((await ownParent(params.short_code)) === undefined) return err(notOwn);
+        if (!(await ownParent(params.short_code))) return err(notOwn);
         const s = asRecord(await shortUrlClient.getReconcileStats(params.short_code));
         return ok({
           view: params.view,
@@ -86,7 +95,7 @@ export function registerShortUrlOpsTools(server: McpServer, shortUrlClient: Shor
       const denied = checkMode('nevent_reconcile_short_url');
       if (denied) return err(denied);
       try {
-        if ((await ownParent(params.parent_short_code)) === undefined) return err(notOwn);
+        if (!(await ownParent(params.parent_short_code))) return err(notOwn);
         const result = asRecord(await shortUrlClient.reconcile(params.parent_short_code));
         auditAction('nevent_reconcile_short_url', { parentShortCode: params.parent_short_code, urlsFixed: result['urlsFixed'] });
         return ok({ done: true, parent_short_code: params.parent_short_code, links_fixed: result['urlsFixed'], message: result['message'] });

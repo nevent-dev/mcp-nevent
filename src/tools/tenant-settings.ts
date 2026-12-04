@@ -19,7 +19,7 @@
  *
  *  - ADMIN/OWNER/SUPERADMIN, hierarchical tenant reach, `@PrivilegedAudit`. Body `{complement: boolean}`.
  *  - Sets the event nature to COMPLEMENT (or restores the previous one). Idempotent; 409 for WAITLIST / REGISTRATION events. It keeps the sale behaviour of the
- *    event; nothing was found in nev-api that changes a public page or a price because of it, but the CRM lists and reports group by nature. Plain `confirmed`.
+ *    event; nothing was found in nev-api that changes a public page or a price because of it, but the CRM lists and reports group by nature. Preview + confirmation token.
  *
  * @module tools/tenant-settings
  */

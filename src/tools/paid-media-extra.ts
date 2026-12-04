@@ -6,7 +6,7 @@
  *  3. nevent_paid_organic         — READ: organic Facebook page data
  *  4. nevent_get_paid_ad_insights — READ: daily insights of one ad (the existing tools stop at campaign and ad group level)
  *
- * The fifth tool, nevent_sync_ad_audience (DELETE class), is in `paid-media-sync.ts`.
+ * The audience upload (`nevent_sync_ad_audience`) is deferred: nev-api's eligibility is fail-open (see the coverage doc).
  *
  * ## Verified against nev-api origin/development (AdsController, class gate ADMIN/OWNER/SUPERADMIN + MODULE_ATTRIBUTION, tenant from the JWT)
  *
@@ -95,7 +95,7 @@ export function registerPaidMediaExtraTools(server: McpServer, dataClient: DataC
 
   server.tool(
     'nevent_paid_audiences',
-    'Read which Nevent segments are synchronised as custom audiences with an ad provider (Meta, Google or TikTok). view "audiences" (default): each synchronised segment with its status (PENDING, SYNCING, READY, EMPTIED, FAILED, NEEDS_RECONNECT, NEEDS_TOS, UNLINKED), approximate uploaded count and last sync. view "capability": whether the provider supports audience sync for the organization, whether the account is connected, and what is missing (terms of service, ads management permission). Read-only: nothing is uploaded (that is nevent_sync_ad_audience). Needs the Attribution module and the Admin or Owner role. Scoped to the active tenant by the session JWT. Also known as: audiencias personalizadas, públicos de Meta, customer match, sincronizar segmento con anuncios (Marketing > Paid media > Audiencias).',
+    'Read which Nevent segments are synchronised as custom audiences with an ad provider (Meta, Google or TikTok). view "audiences" (default): each synchronised segment with its status (PENDING, SYNCING, READY, EMPTIED, FAILED, NEEDS_RECONNECT, NEEDS_TOS, UNLINKED), approximate uploaded count and last sync. view "capability": whether the provider supports audience sync for the organization, whether the account is connected, and what is missing (terms of service, ads management permission). Read-only: nothing is uploaded (uploading a segment as an audience is not offered from here). Needs the Attribution module and the Admin or Owner role. Scoped to the active tenant by the session JWT. Also known as: audiencias personalizadas, públicos de Meta, customer match, sincronizar segmento con anuncios (Marketing > Paid media > Audiencias).',
     PaidAudiencesSchema,
     { title: 'Paid audiences', ...READ_ONLY_ANNOTATIONS },
     async (params) => {

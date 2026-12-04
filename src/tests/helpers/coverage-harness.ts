@@ -33,12 +33,10 @@ import { registerInboxReadTools } from '../../tools/inbox-read.js';
 import { registerInboxOpsTools } from '../../tools/inbox-ops.js';
 import { registerChatbotMetricsTool } from '../../tools/chatbot-metrics.js';
 import { registerLoyaltyReadTool } from '../../tools/loyalty-read.js';
-import { registerLoyaltyOpsTool } from '../../tools/loyalty-ops.js';
 import { registerEngagementTools } from '../../tools/engagement.js';
 import { registerTenantSettingsTools } from '../../tools/tenant-settings.js';
 import { registerIntegrationStatusTool } from '../../tools/integration-status.js';
 import { registerPaidMediaExtraTools } from '../../tools/paid-media-extra.js';
-import { registerPaidMediaSyncTool } from '../../tools/paid-media-sync.js';
 import { registerShortUrlOpsTools } from '../../tools/short-urls-ops.js';
 import { ShortUrlClient } from '../../clients/short-url-client.js';
 
@@ -201,12 +199,10 @@ export function setupPhase5(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SESS
   registerInboxOpsTools(server as never, dataClient, API);
   registerChatbotMetricsTool(server as never, dataClient, API);
   registerLoyaltyReadTool(server as never, dataClient, API);
-  registerLoyaltyOpsTool(server as never, dataClient, API);
   registerEngagementTools(server as never, dataClient, API);
   registerTenantSettingsTools(server as never, dataClient, API);
   registerIntegrationStatusTool(server as never, dataClient, API);
   registerPaidMediaExtraTools(server as never, dataClient, API);
-  registerPaidMediaSyncTool(server as never, dataClient, API);
   registerShortUrlOpsTools(server as never, new ShortUrlClient({ baseUrl: API, jwtToken: jwt }), dataClient);
   vi.stubGlobal('fetch', fetchImpl);
   return { server, dataClient };

@@ -331,7 +331,6 @@ const PII_PARAMS_BY_TOOL: Readonly<Record<string, readonly string[]>> = {
   nevent_list_inbox_threads: ['q'],
   nevent_reply_conversation: ['text'],
   nevent_moderate_instagram_comment: ['text'],
-  nevent_adjust_loyalty_points: ['reason'],
 };
 
 const MAX_MASK_DEPTH = 6;

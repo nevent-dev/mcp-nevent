@@ -24,9 +24,7 @@ import { API, routedFetch, setupPhase5, errorOf } from './helpers/coverage-harne
 const PHASE5: Readonly<Record<string, readonly [OperationType, boolean, boolean]>> = {
   nevent_reply_conversation: ['DELETE', true, true],
   nevent_moderate_instagram_comment: ['DELETE', true, true],
-  nevent_sync_ad_audience: ['DELETE', true, true],
   nevent_delete_short_url: ['DELETE', true, true],
-  nevent_adjust_loyalty_points: ['WRITE', true, false],
   nevent_update_regional_settings: ['WRITE', true, false],
   nevent_event_complement: ['WRITE', false, false],
   nevent_reconcile_short_url: ['WRITE', false, false],
@@ -45,14 +43,14 @@ const PHASE5: Readonly<Record<string, readonly [OperationType, boolean, boolean]
   nevent_get_paid_ad_insights: ['READ', false, false],
   nevent_short_url_health: ['READ', false, false],
 };
-/** READ tools no restricted session (support bot, read-only OAuth client) gets: what fans wrote. */
-const RESTRICTED_READS = ['nevent_list_inbox_threads', 'nevent_instagram_comments'];
+/** READ tools no restricted session (support bot, read-only OAuth client) gets: what fans wrote and a contact's money movements. */
+const RESTRICTED_READS = ['nevent_list_inbox_threads', 'nevent_instagram_comments', 'nevent_wallet_movements'];
 const READS = Object.entries(PHASE5).filter(([, v]) => v[0] === 'READ').map(([k]) => k);
 const WRITES = Object.entries(PHASE5).filter(([, v]) => v[0] !== 'READ').map(([k]) => k);
-/** DELETE class: they reach real people, send customer data to a third party or take a live link offline. */
+/** DELETE class: they reach real people or take a live link offline. */
 const DELETES = Object.entries(PHASE5).filter(([, v]) => v[0] === 'DELETE').map(([k]) => k);
 /** Tools that use the preview + confirmation token. */
-const TOKENED = ['nevent_reply_conversation', 'nevent_moderate_instagram_comment', 'nevent_sync_ad_audience', 'nevent_delete_short_url', 'nevent_adjust_loyalty_points', 'nevent_update_regional_settings'];
+const TOKENED = ['nevent_reply_conversation', 'nevent_moderate_instagram_comment', 'nevent_delete_short_url', 'nevent_update_regional_settings'];
 
 let client: Client;
 
@@ -96,7 +94,7 @@ describe('classification and annotations', () => {
       expect(idempotentHintFor(name), name).toBe(true);
     }
     for (const name of WRITES) expect(tools.find((t) => t.name === name)!.annotations?.readOnlyHint, name).toBe(false);
-    for (const name of DELETES.concat('nevent_adjust_loyalty_points')) expect(idempotentHintFor(name), name).toBe(false);
+    for (const name of DELETES) expect(idempotentHintFor(name), name).toBe(false);
   });
 
   it('there is no tool that moves money or grants access: wallet is read only, no add / subtract, no admin invitations, no tenant parameter', async () => {
@@ -139,10 +137,6 @@ describe('input validation (before any backend call)', () => {
       ['nevent_chatbot_metrics', { view: 'conversations', page_size: 26 }],
       ['nevent_chatbot_metrics', { view: 'resolution', from: '01/11/2026' }],
       ['nevent_loyalty', { view: 'account', user_id: 'x' }],
-      ['nevent_adjust_loyalty_points', { user_id: HEX, points: 0, reason: 'sin cambio' }],
-      ['nevent_adjust_loyalty_points', { user_id: HEX, points: 10001, reason: 'demasiado' }],
-      ['nevent_adjust_loyalty_points', { user_id: HEX, points: 5, reason: 'x' }],
-      ['nevent_adjust_loyalty_points', { user_id: HEX, points: 5.5, reason: 'decimales' }],
       ['nevent_challenge_stats', { challenge_id: '..' }],
       ['nevent_merch_sales', { view: 'list', page_size: 51 }],
       ['nevent_wallet_movements', { user_id: HEX, currency: 'eur' }],
@@ -152,8 +146,6 @@ describe('input validation (before any backend call)', () => {
       ['nevent_event_complement', { event_id: 'x', complement: true }],
       ['nevent_integration_status', { view: 'secrets' }],
       ['nevent_paid_roas', { from: '2026/11/01' }],
-      ['nevent_sync_ad_audience', { provider: 'linkedin', segment_id: 's1' }],
-      ['nevent_sync_ad_audience', { provider: 'meta', segment_id: '../x' }],
       ['nevent_delete_short_url', { id: 'not-hex' }],
       ['nevent_reconcile_short_url', { parent_short_code: 'ab' }],
     ];
@@ -235,24 +227,35 @@ describe('who can see the tools', () => {
 
   it('no tool sends a tenant chosen by the client: the loyalty and regional paths use the session tenant', () => {
     const dir = new URL('../tools/', import.meta.url);
-    for (const file of ['loyalty-read.ts', 'loyalty-ops.ts', 'tenant-settings.ts', 'integration-status.ts']) {
+    for (const file of ['loyalty-read.ts', 'tenant-settings.ts', 'integration-status.ts']) {
       expect(readFileSync(new URL(file, dir), 'utf-8'), file).toMatch(/confirmationIdentity|sessionTenant/);
     }
   });
 });
 
+describe('deferred tools stay out', () => {
+  it('the ad audience upload and the loyalty points adjustment are not registered, classified or documented as available', async () => {
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    for (const gone of ['nevent_sync_ad_audience', 'nevent_adjust_loyalty_points', 'nevent_delete_instagram_comment']) {
+      expect(names, gone).not.toContain(gone);
+      expect(TOOL_OPERATIONS[gone], gone).toBeUndefined();
+      expect(NEVENT_MCP_INSTRUCTIONS, gone).not.toContain(gone);
+    }
+  });
+});
+
 describe('confirmation is mandatory', () => {
-  it('the tools that reach people, upload data, take links offline or change balances and settings use the preview token', () => {
+  it('the tools that reach people, take links offline or change settings use the preview token', () => {
     const dir = new URL('../tools/', import.meta.url);
-    const files = ['inbox-ops.ts', 'paid-media-sync.ts', 'short-urls-ops.ts', 'loyalty-ops.ts', 'tenant-settings.ts'];
+    const files = ['inbox-ops.ts', 'short-urls-ops.ts', 'tenant-settings.ts'];
     const sources = files.map((f) => readFileSync(new URL(f, dir), 'utf-8')).join('\n');
     for (const name of TOKENED) expect(sources, name).toContain(`'${name}'`);
-    expect((sources.match(/evaluateConfirmation\(/g) ?? []).length).toBeGreaterThanOrEqual(6);
+    expect((sources.match(/evaluateConfirmation\(/g) ?? []).length).toBeGreaterThanOrEqual(4);
   });
 
   it('an instruction to the user: the preview of every DELETE tool says it cannot be recalled or reversed where that is true', async () => {
     const tools = (await client.listTools()).tools;
-    for (const name of ['nevent_reply_conversation', 'nevent_moderate_instagram_comment', 'nevent_sync_ad_audience']) {
+    for (const name of ['nevent_reply_conversation', 'nevent_moderate_instagram_comment', 'nevent_delete_short_url']) {
       expect(tools.find((t) => t.name === name)!.description, name).toMatch(/two-step|FIRST call without confirmed/);
     }
   });
@@ -270,9 +273,7 @@ describe('operation-mode guard (real, default READ_ONLY)', () => {
     for (const [name, args] of [
       ['nevent_reply_conversation', { action: 'reply', conversation_id: 'c1', text: 'x', confirmed: true }],
       ['nevent_moderate_instagram_comment', { action: 'hide', comment_id: 'c1', confirmed: true }],
-      ['nevent_sync_ad_audience', { provider: 'meta', segment_id: 's1', confirmed: true }],
       ['nevent_delete_short_url', { id: 'a'.repeat(24), confirmed: true }],
-      ['nevent_adjust_loyalty_points', { user_id: 'a'.repeat(24), points: 5, reason: 'motivo de prueba', confirmed: true }],
       ['nevent_update_regional_settings', { time_zone: 'Europe/Madrid', confirmed: true }],
       ['nevent_event_complement', { event_id: 'a'.repeat(24), complement: true, confirmed: true }],
       ['nevent_reconcile_short_url', { parent_short_code: 'Xj4K9a' }],
@@ -284,11 +285,10 @@ describe('operation-mode guard (real, default READ_ONLY)', () => {
 });
 
 describe('audit log redaction', () => {
-  it('does not store what is typed to a real person, a search or a loyalty reason', () => {
+  it('does not store what is typed to a real person or a search', () => {
     expect(redactSensitiveFields({ action: 'reply', conversation_id: 'c1', text: 'Hola Ana, tu entrada' }, 'nevent_reply_conversation')['text']).toBe('[REDACTED]');
     expect(redactSensitiveFields({ action: 'reply', comment_id: 'c1', text: 'Gracias @fan' }, 'nevent_moderate_instagram_comment')['text']).toBe('[REDACTED]');
     expect(redactSensitiveFields({ q: 'ana garcía' }, 'nevent_list_inbox_threads')['q']).toBe('[REDACTED]');
-    expect(redactSensitiveFields({ reason: 'Compensación a ana@example.com' }, 'nevent_adjust_loyalty_points')['reason']).toBe('[REDACTED]');
     const kept = redactSensitiveFields({ action: 'hide', comment_id: 'c1', confirmation_token: 'v1.x.y' }, 'nevent_moderate_instagram_comment');
     expect(kept['comment_id']).toBe('c1');
     expect(kept['confirmation_token']).toBe('[REDACTED]');
@@ -303,7 +303,7 @@ describe('the tools exist in a session without paid media client but with nev-ap
     const c2 = new Client({ name: 'x', version: '0' });
     await Promise.all([server.connect(s), c2.connect(c)]);
     const names = (await c2.listTools()).tools.map((t) => t.name);
-    for (const n of ['nevent_paid_roas', 'nevent_paid_audiences', 'nevent_paid_organic', 'nevent_get_paid_ad_insights', 'nevent_sync_ad_audience']) expect(names).toContain(n);
+    for (const n of ['nevent_paid_roas', 'nevent_paid_audiences', 'nevent_paid_organic', 'nevent_get_paid_ad_insights']) expect(names).toContain(n);
     expect(API).toBeTruthy();
   });
 });

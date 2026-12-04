@@ -178,14 +178,11 @@ export const TOOL_OPERATIONS: Readonly<Record<string, OperationType>> = Object.f
   // bearer-passthrough and read-only clients. Not in BEARER_WRITE_ALLOWLIST_HUMAN.
   nevent_export: 'WRITE',
   // Coverage phase 5 — inbox, chatbot, loyalty, integrations, paid media, short URLs. Same rule: strictest thing each tool can do.
-  //  - DELETE: it answers real people (inbox reply, takeover, Instagram reply / private reply / hide), uploads customer data to an ad provider,
-  //    or takes a live link offline. Mandatory preview + confirmation token. FULL mode only. None is in BEARER_WRITE_ALLOWLIST_HUMAN.
-  //  - WRITE:  loyalty points adjustment (with token), regional settings (with token), event complement, click-count reconciliation.
+  //  - DELETE: it answers real people (inbox reply, takeover, Instagram reply / private reply / hide), or takes a live link offline. Mandatory preview + confirmation token. FULL mode only. None is in BEARER_WRITE_ALLOWLIST_HUMAN.
+  //  - WRITE:  regional settings (with token), event complement, click-count reconciliation.
   nevent_reply_conversation: 'DELETE',
   nevent_moderate_instagram_comment: 'DELETE',
-  nevent_sync_ad_audience: 'DELETE',
   nevent_delete_short_url: 'DELETE',
-  nevent_adjust_loyalty_points: 'WRITE',
   nevent_update_regional_settings: 'WRITE',
   nevent_event_complement: 'WRITE',
   nevent_reconcile_short_url: 'WRITE',

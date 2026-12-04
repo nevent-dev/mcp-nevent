@@ -7,7 +7,7 @@
 [![Help Center](https://img.shields.io/badge/docs-help.nevent.ai-8B5CF6)](https://help.nevent.ai/en/nevent-ai/)
 [![smithery badge](https://smithery.ai/badge/samuel-fraga/nevent-mcp)](https://smithery.ai/servers/samuel-fraga/nevent-mcp)
 
-Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 126 tools across 28 groups (analytics, segmentation, campaigns and campaign actions, templates, deliverability, paid media, short URLs, media library, events and sales, event actions, contacts and audience, audience changes, WhatsApp templates, push and SMS, newsletters, landing registrations, sending setup, AI and advanced analytics, spreadsheet export, inbox and Instagram comments, chatbot metrics, loyalty, challenges / merch / game / wallet reads, integration status, paid media extras, Magic Link extras, organization settings, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
+Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 124 tools across 28 groups (analytics, segmentation, campaigns and campaign actions, templates, deliverability, paid media, short URLs, media library, events and sales, event actions, contacts and audience, audience changes, WhatsApp templates, push and SMS, newsletters, landing registrations, sending setup, AI and advanced analytics, spreadsheet export, inbox and Instagram comments, chatbot metrics, loyalty, challenges / merch / game / wallet reads, integration status, paid media extras, Magic Link extras, organization settings, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
 
 📚 **Full documentation:** **<https://help.nevent.ai/en/nevent-ai/>**
 
@@ -117,7 +117,7 @@ Add to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claud
 | Overview, transports and architecture | <https://help.nevent.ai/en/nevent-ai/developers/> |
 | Local installation and env vars | <https://help.nevent.ai/en/nevent-ai/developers/local-installation/> |
 | Multi-tenant model | <https://help.nevent.ai/en/nevent-ai/developers/multi-tenant/> |
-| Reference of all 126 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
+| Reference of all 124 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
 | Troubleshooting and error codes | <https://help.nevent.ai/en/nevent-ai/developers/troubleshooting/> |
 
 ---
@@ -224,7 +224,7 @@ Authorization: Bearer <the promoter's nev-api JWT>
   their READ companions that return no people (`nevent_list_whatsapp_templates`,
   `nevent_preview_channel_send`, `nevent_newsletter_stats`, `nevent_sending_setup`) are
   exposed, and `nevent_list_registrations` (masked registrants) is denied here and to
-  read-only OAuth clients. None of the phase 5 write or delete tools (`nevent_reply_conversation`, `nevent_moderate_instagram_comment`, `nevent_sync_ad_audience`, `nevent_delete_short_url`, `nevent_adjust_loyalty_points`, `nevent_update_regional_settings`, `nevent_event_complement`, `nevent_reconcile_short_url`) is in the list either. Their reads are exposed except `nevent_list_inbox_threads` and `nevent_instagram_comments` (what fans wrote), which are denied here and to read-only OAuth clients; the chatbot conversations list, the loyalty account of a contact, challenge participants, merch buyers and wallet movements are refused inside those sessions (`shouldMaskPersonalData`) while the aggregates stay. `SERVICE` sessions never get writes.
+  read-only OAuth clients. None of the phase 5 write or delete tools (`nevent_reply_conversation`, `nevent_moderate_instagram_comment`, `nevent_delete_short_url`, `nevent_update_regional_settings`, `nevent_event_complement`, `nevent_reconcile_short_url`) is in the list either. Their reads are exposed except `nevent_list_inbox_threads` and `nevent_instagram_comments` (what fans wrote) and `nevent_wallet_movements` (money movements of a contact), which are denied here and to read-only OAuth clients; the chatbot conversations list, the loyalty account of a contact, challenge participants and merch buyers are refused inside those sessions (`shouldMaskPersonalData`) while the aggregates stay. `SERVICE` sessions never get writes.
   The six phase 4 analytics reads (`nevent_churn_risk`,
   `nevent_best_send_time`, `nevent_campaign_benchmark`, `nevent_anomalies`, `nevent_template_history`,
   `nevent_app_activity`) are exposed (`nevent_churn_risk` returns counts only

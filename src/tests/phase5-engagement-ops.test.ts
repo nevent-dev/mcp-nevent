@@ -1,5 +1,5 @@
 /**
- * Coverage phase 5: loyalty, challenges, merch, game, wallet movements, regional settings, event complement,
+ * Coverage phase 5: loyalty (reads), challenges, merch, game, wallet movements, regional settings, event complement,
  * integration status, paid media extras and short URL tools.
  */
 
@@ -44,37 +44,6 @@ describe('loyalty', () => {
     const restricted = setupPhase5(impl, undefined, true).server;
     expect(errorOf(await restricted.invoke('nevent_loyalty', { view: 'account', user_id: USER })).code).toBe('not_available_in_restricted_session');
     expect(parse(await restricted.invoke('nevent_loyalty', { view: 'rewards' }))).toMatchObject({ view: 'rewards' });
-  });
-
-  it('adjust: preview shows balance now and after, then confirmed sends the delta as a query parameter', async () => {
-    const { impl, calls } = routedFetch({
-      [`GET ${ACCOUNT}`]: { userId: USER, globalPoints: 100, currentTier: 'Silver' },
-      [`POST ${ACCOUNT}/adjust-points`]: { userId: USER, globalPoints: 150, currentTier: 'Silver' },
-    });
-    const { server } = setupPhase5(impl);
-    const preview = errorOf(await server.invoke('nevent_adjust_loyalty_points', { user_id: USER, points: 50, reason: 'Compensación por incidencia' }));
-    expect(preview.code).toBe('confirmation_required');
-    expect(preview.message).toContain('from 100 to 150');
-    expect(calls.some((c) => c.method === 'POST')).toBe(false);
-    const out = parse(await previewThenConfirm(server, 'nevent_adjust_loyalty_points', { user_id: USER, points: 50, reason: 'Compensación por incidencia' })) as Json;
-    const post = calls.find((c) => c.method === 'POST')!;
-    expect(post.url.searchParams.get('points')).toBe('50');
-    expect(post.body).toBeUndefined();
-    expect(out).toMatchObject({ done: true, balance_before: 100, balance_expected: 150 });
-  });
-
-  it('adjust: a balance that changed since the preview invalidates the token; below zero is refused; bounds and reason are validated', async () => {
-    let balance = 100;
-    const { impl, calls } = routedFetch({ [`GET ${ACCOUNT}`]: () => ({ userId: USER, globalPoints: balance }), [`POST ${ACCOUNT}/adjust-points`]: { globalPoints: 0 } });
-    const { server } = setupPhase5(impl);
-    const args = { user_id: USER, points: 10, reason: 'Ajuste de prueba' };
-    const token = tokenOf(await server.invoke('nevent_adjust_loyalty_points', args))!;
-    balance = 90;
-    const refused = errorOf(await server.invoke('nevent_adjust_loyalty_points', { ...args, confirmed: true, confirmation_token: token }));
-    expect(refused.code).toBe('confirmation_required');
-    expect(refused.message).toContain('100 → 90');
-    expect(errorOf(await server.invoke('nevent_adjust_loyalty_points', { ...args, points: -91 })).code).toBe('balance_below_zero');
-    expect(calls.some((c) => c.method === 'POST')).toBe(false);
   });
 });
 
@@ -271,106 +240,10 @@ describe('paid media extras', () => {
     expect(text).toContain('Cartel');
     expect(text).not.toMatch(/Pepe|ajeno/);
   });
-
-  const SEG = 'seg1';
-  const syncRoutes = (size: number | undefined = 1200) => ({
-    [`GET ${API}/api/ads/meta/audiences/capability`]: { supported: true, connected: true, needsTos: false },
-    [`GET ${API}/segments/${SEG}`]: { id: SEG, name: 'Compradores 2026', estimatedCount: size },
-    [`GET ${API}/api/ads/meta/audiences`]: [{ segmentId: SEG, status: 'READY', updatedAt: 'u1' }],
-    [`POST ${API}/api/ads/meta/audiences/sync`]: status(202, { runId: null, status: 'PENDING' }),
-  });
-
-  it('sync: the preview names the data, the unsubscribed gap and the size; nothing is sent without the token', async () => {
-    const { impl, calls } = routedFetch(syncRoutes());
-    const { server } = setupPhase5(impl);
-    const error = errorOf(await server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG }));
-    expect(error.code).toBe('confirmation_required');
-    for (const phrase of ['1200', 'personal data', 'unsubscribed', 'unhashed', 'REPLACED', 'Compradores 2026']) expect(error.message).toContain(phrase);
-    expect(errorOf(await server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG, confirmed: true })).message).toContain('confirmation_token');
-    expect(calls.some((c) => c.method === 'POST')).toBe(false);
-  });
-
-  it('sync: confirmed uploads with the segment id as a query parameter; a changed segment size needs a new preview', async () => {
-    const ok1 = routedFetch(syncRoutes());
-    const out = parse(await previewThenConfirm(setupPhase5(ok1.impl).server, 'nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG })) as Json;
-    expect(ok1.calls.find((c) => c.method === 'POST')!.url.searchParams.get('segmentId')).toBe(SEG);
-    expect(out).toMatchObject({ done: true, status: 'PENDING', contacts: 1200 });
-
-    let size = 1200;
-    const routes = syncRoutes();
-    routes[`GET ${API}/segments/${SEG}`] = (() => ({ id: SEG, name: 'x', estimatedCount: size })) as never;
-    const changing = routedFetch(routes);
-    const { server } = setupPhase5(changing.impl);
-    const token = tokenOf(await server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG }))!;
-    size = 5000;
-    const refused = errorOf(await server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG, confirmed: true, confirmation_token: token }));
-    expect(refused.message).toContain('1200 → 5000');
-    expect(changing.calls.some((c) => c.method === 'POST')).toBe(false);
-  });
-
-  it('sync: refuses a segment whose size Nevent does not report (an empty one would delete the audience)', async () => {
-    const routes = syncRoutes();
-    routes[`GET ${API}/segments/${SEG}`] = { id: SEG, name: 'x' } as never;
-    const r = routedFetch(routes);
-    expect(errorOf(await setupPhase5(r.impl).server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG })).code).toBe('segment_size_unknown');
-    expect(r.calls.some((c) => c.method === 'POST')).toBe(false);
-  });
-
-  it('every tokened tool refuses confirmed=true without a token, and a replay of a confirmed call', async () => {
-    const id = 'c'.repeat(24);
-    const own = { operatingCountry: 'ES', timeZone: 'Europe/Madrid', reportingCurrency: 'EUR', communicationLanguage: 'es' };
-    const r = routedFetch({
-      ...syncRoutes(),
-      [`GET ${ACCOUNT}`]: { globalPoints: 100 },
-      [`POST ${ACCOUNT}/adjust-points`]: { globalPoints: 105 },
-      [`GET ${API}/tenants/tenant-xyz/regional-context`]: { flagEnabled: true, own, effective: {} },
-      [`PUT ${API}/tenants/tenant-xyz/regional-context`]: { own: { ...own, timeZone: 'Europe/Lisbon' }, effective: {} },
-      [`GET ${API}/admin/short-url/${id}`]: { id, tenantId: 'tenant-xyz', shortCode: 'Xj4K9a', longUrl: 'https://e.es', isActive: true },
-      [`DELETE ${API}/admin/short-url/${id}`]: {},
-    });
-    const { server } = setupPhase5(r.impl);
-    const cases: Array<[string, Record<string, unknown>]> = [
-      ['nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG }],
-      ['nevent_adjust_loyalty_points', { user_id: USER, points: 5, reason: 'motivo de prueba' }],
-      ['nevent_update_regional_settings', { time_zone: 'Europe/Lisbon' }],
-      ['nevent_delete_short_url', { id }],
-    ];
-    for (const [name, args] of cases) {
-      expect(errorOf(await server.invoke(name, { ...args, confirmed: true })).message, name).toContain('confirmation_token');
-      const token = tokenOf(await server.invoke(name, args))!;
-      expect((parse(await server.invoke(name, { ...args, confirmed: true, confirmation_token: token })) as Json)['done'], name).toBe(true);
-      expect((await server.invoke(name, { ...args, confirmed: true, confirmation_token: token })) as { isError?: boolean }, name).toMatchObject({ isError: true });
-    }
-    expect(r.calls.filter((c) => c.method === 'POST' && c.url.pathname.endsWith('/sync'))).toHaveLength(1);
-    expect(r.calls.filter((c) => c.method === 'POST' && c.url.pathname.endsWith('/adjust-points'))).toHaveLength(1);
-    expect(r.calls.filter((c) => c.method === 'PUT')).toHaveLength(1);
-    expect(r.calls.filter((c) => c.method === 'DELETE')).toHaveLength(1);
-  });
-
-  it('a token minted for another user does not execute', async () => {
-    const r = routedFetch(syncRoutes());
-    const a = setupPhase5(r.impl).server;
-    const token = tokenOf(await a.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG }))!;
-    const otherJwt = `h.${Buffer.from(JSON.stringify({ sub: 'someone-else', tenantId: 'tenant-xyz' })).toString('base64url')}.s`;
-    const b = setupPhase5(r.impl, otherJwt).server;
-    expect(errorOf(await b.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG, confirmed: true, confirmation_token: token })).code).toBe('confirmation_required');
-    expect(r.calls.some((c) => c.method === 'POST')).toBe(false);
-  });
-
-  it('sync: refuses an empty segment (it would delete the audience), an unsupported provider and a missing terms acceptance', async () => {
-    const empty = routedFetch(syncRoutes(0));
-    expect(errorOf(await setupPhase5(empty.impl).server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG })).code).toBe('empty_segment');
-    const unsupported = routedFetch({ [`GET ${API}/api/ads/tiktok/audiences/capability`]: { supported: false, connected: false, message: 'No disponible' } });
-    expect(errorOf(await setupPhase5(unsupported.impl).server.invoke('nevent_sync_ad_audience', { provider: 'tiktok', segment_id: SEG })).code).toBe('audience_sync_unavailable');
-    const tos = routedFetch({ [`GET ${API}/api/ads/meta/audiences/capability`]: { supported: true, connected: true, needsTos: true } });
-    expect(errorOf(await setupPhase5(tos.impl).server.invoke('nevent_sync_ad_audience', { provider: 'meta', segment_id: SEG })).code).toBe('tos_required');
-    expect([...empty.calls, ...unsupported.calls, ...tos.calls].some((c) => c.method === 'POST')).toBe(false);
-  });
 });
 
 describe('short URL extras', () => {
   const PARENT = 'Xj4K9a';
-  const parentList = { items: [{ id: 'a'.repeat(24), shortCode: PARENT, isParent: true }] };
 
   it('code availability reads the POST validate endpoint and returns the flag', async () => {
     const { impl, calls } = routedFetch({ [`POST ${API}/admin/short-url/validate`]: { available: false } });
@@ -379,21 +252,74 @@ describe('short URL extras', () => {
     expect(calls[0]!.url.searchParams.get('shortCode')).toBe(PARENT);
   });
 
-  it('reconcile stats and reconcile only work for a parent link of the organization (nev-api does not check)', async () => {
-    const own = routedFetch({
-      [`GET ${API}/admin/short-url`]: parentList,
-      [`GET ${API}/admin/short-url/${PARENT}/reconcile/stats`]: { totalUrls: 10, mismatches: 2, totalStoredClicks: 90, totalActualClicks: 100 },
-      [`POST ${API}/admin/short-url/${PARENT}/reconcile`]: { parentShortCode: PARENT, urlsFixed: 2, message: 'Reconciliation complete' },
-    });
+  /**
+   * A fake of nev-api's real behaviour (ShortUrlAdminRestController / ShortUrlMetricsService / ShortUrlService on origin/development):
+   *  - the list `search` matches title and destination only, never the short code; without `search` it returns the tenant's parents,
+   *    leaving out system-managed links (and pages by creation date);
+   *  - `/{code}/campaign-metrics`: 404 unknown code, 400 (IllegalArgumentException) another tenant's link or a child link, 200 own parent.
+   */
+  const nevApiShortUrls = () => {
+    const links: Record<string, { tenant: string; parent: boolean; systemManaged?: boolean; title?: string }> = {
+      [PARENT]: { tenant: 'tenant-xyz', parent: true, title: 'Campaña invierno' },
+      SYSMAN: { tenant: 'tenant-xyz', parent: true, systemManaged: true, title: 'Chatbot' },
+      CHILD1: { tenant: 'tenant-xyz', parent: false },
+      FOREIGN: { tenant: 'other-tenant', parent: true },
+    };
+    const list = (url: URL) => {
+      const search = url.searchParams.get('search');
+      const rows = Object.entries(links)
+        .filter(([, l]) => l.tenant === 'tenant-xyz' && (search ? (l.title ?? '').toLowerCase().includes(search.toLowerCase()) : l.parent && !l.systemManaged))
+        .map(([shortCode, l]) => ({ id: 'a'.repeat(24), shortCode, isParent: l.parent }));
+      return { items: rows, total: rows.length };
+    };
+    const metrics = (url: URL) => {
+      const code = decodeURIComponent(url.pathname.split('/')[3] ?? '');
+      const link = links[code];
+      if (link === undefined) return status(404, { message: `Parent short URL not found: ${code}` });
+      if (link.tenant !== 'tenant-xyz') return status(400, { message: 'Parent short URL does not belong to this tenant' });
+      if (!link.parent) return status(400, { message: `Short code is not a parent URL: ${code}` });
+      return { parentShortCode: code, totalChildUrls: 0, totalClicks: 0 };
+    };
+    const routes: Record<string, unknown> = { [`GET ${API}/admin/short-url`]: list };
+    for (const code of [...Object.keys(links), 'ZZZZZZ']) {
+      routes[`GET ${API}/admin/short-url/${code}/campaign-metrics`] = metrics;
+      routes[`GET ${API}/admin/short-url/${code}/reconcile/stats`] = { totalUrls: 10, mismatches: 2, totalStoredClicks: 90, totalActualClicks: 100 };
+      routes[`POST ${API}/admin/short-url/${code}/reconcile`] = { parentShortCode: code, urlsFixed: 2, message: 'Reconciliation complete' };
+    }
+    return routes;
+  };
+
+  it('reconcile stats and reconcile only work for a parent link of the organization, probed with campaign-metrics (nev-api does not check on reconcile)', async () => {
+    const own = routedFetch(nevApiShortUrls());
     const { server } = setupPhase5(own.impl);
     expect(parse(await server.invoke('nevent_short_url_health', { view: 'reconcile_stats', short_code: PARENT }))).toMatchObject({ links_with_wrong_count: 2, real_clicks: 100 });
     expect(parse(await server.invoke('nevent_reconcile_short_url', { parent_short_code: PARENT }))).toMatchObject({ done: true, links_fixed: 2 });
+    const probe = own.calls.find((c) => c.url.pathname.endsWith('/campaign-metrics'))!;
+    expect(probe.url.searchParams.get('days')).toBe('1');
+    expect(probe.url.searchParams.get('topN')).toBe('1');
+    // The list cannot find a short code, so it must not be used for the ownership check.
+    expect(own.calls.some((c) => c.url.pathname === '/admin/short-url')).toBe(false);
 
-    const foreign = routedFetch({ [`GET ${API}/admin/short-url`]: { items: [] } });
+    // A system-managed parent of the organization is not in the list but is the organization's own link.
+    const sys = routedFetch(nevApiShortUrls());
+    expect(parse(await setupPhase5(sys.impl).server.invoke('nevent_reconcile_short_url', { parent_short_code: 'SYSMAN' }))).toMatchObject({ done: true });
+
+    const foreign = routedFetch(nevApiShortUrls());
     const f = setupPhase5(foreign.impl).server;
-    expect(errorOf(await f.invoke('nevent_short_url_health', { view: 'reconcile_stats', short_code: 'ZZZZZZ' })).code).toBe('parent_link_not_found');
-    expect(errorOf(await f.invoke('nevent_reconcile_short_url', { parent_short_code: 'ZZZZZZ' })).code).toBe('parent_link_not_found');
-    expect(foreign.calls.every((c) => c.url.pathname === '/admin/short-url')).toBe(true);
+    for (const code of ['FOREIGN', 'CHILD1', 'ZZZZZZ']) {
+      expect(errorOf(await f.invoke('nevent_short_url_health', { view: 'reconcile_stats', short_code: code })).code, code).toBe('parent_link_not_found');
+      expect(errorOf(await f.invoke('nevent_reconcile_short_url', { parent_short_code: code })).code, code).toBe('parent_link_not_found');
+    }
+    expect(foreign.calls.every((c) => c.url.pathname.endsWith('/campaign-metrics'))).toBe(true);
+  });
+
+  it('a failure of the ownership probe that is not "not found" is reported as that failure, never as parent_link_not_found, and never reconciles', async () => {
+    for (const failure of [status(500, { message: 'boom' }), status(403, { message: 'forbidden' })]) {
+      const r = routedFetch({ [`GET ${API}/admin/short-url/${PARENT}/campaign-metrics`]: failure, [`POST ${API}/admin/short-url/${PARENT}/reconcile`]: { urlsFixed: 1 } });
+      const out = errorOf(await setupPhase5(r.impl).server.invoke('nevent_reconcile_short_url', { parent_short_code: PARENT }));
+      expect(out.code).not.toBe('parent_link_not_found');
+      expect(r.calls.some((c) => c.method === 'POST')).toBe(false);
+    }
   });
 
   it('delete: preview of what stops working, then the confirmed DELETE; an already inactive link is a no-op', async () => {

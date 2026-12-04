@@ -1,5 +1,5 @@
 /**
- * Loyalty program reads (coverage phase 5, READ): nevent_loyalty. The points adjustment is in `loyalty-ops.ts` (WRITE).
+ * Loyalty program reads (coverage phase 5, READ): nevent_loyalty. The points adjustment is deferred (see the coverage doc).
  *
  * ## Tenant
  *

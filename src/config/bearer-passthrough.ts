@@ -90,6 +90,8 @@ export const EXCLUDED_TOOLS_BEARER_PASSTHROUGH: ReadonlySet<string> = new Set([
   // What fans wrote to the organization (inbox threads, Instagram comments): not for the support bot nor read-only clients (phase 5).
   'nevent_list_inbox_threads',
   'nevent_instagram_comments',
+  // Money movements of a contact (cashless wallet): contact-level financial history, not for the support bot nor read-only clients (phase 5 review).
+  'nevent_wallet_movements',
 ]);
 
 /**

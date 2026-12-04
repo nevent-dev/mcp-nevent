@@ -97,7 +97,6 @@ const EXPECTED_TOOLS: readonly string[] = [
   "nevent_sending_setup",
   "nevent_short_url_health",
   "nevent_template_history",
-  "nevent_wallet_movements",
 ];
 
 describe('bearer-passthrough exposed tool list', () => {
