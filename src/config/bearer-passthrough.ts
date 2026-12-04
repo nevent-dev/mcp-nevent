@@ -69,6 +69,8 @@ import type { OperationMode } from './operation-mode.js';
  *   the normal listing (`nevent_list_coupons`) stays exposed.
  * - `nevent_list_registrations` — a list of people (landing registrations: masked
  *   names and e-mails of attendees); the support bot has no use for it.
+ * - `nevent_export` — spreadsheet of attendees, sales or segment members with personal
+ *   data and a signed download link (coverage phase 4).
  */
 export const EXCLUDED_TOOLS_BEARER_PASSTHROUGH: ReadonlySet<string> = new Set([
   'nevent_list_tenants',
@@ -78,6 +80,8 @@ export const EXCLUDED_TOOLS_BEARER_PASSTHROUGH: ReadonlySet<string> = new Set([
   'nevent_export_coupons',
   // A list of people waiting for approval (masked, but still contact-level): not for the support bot (phase 3).
   'nevent_list_registrations',
+  // Spreadsheet with personal data stored in S3 (WRITE class, so never listed anyway; named here as defence in depth).
+  'nevent_export',
 ]);
 
 /**

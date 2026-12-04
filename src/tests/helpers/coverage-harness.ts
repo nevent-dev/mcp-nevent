@@ -26,6 +26,9 @@ import { registerNewsletterTools } from '../../tools/newsletters.js';
 import { registerSendingSetupTool } from '../../tools/sending-setup.js';
 import { registerRegistrationReadTools } from '../../tools/registrations-read.js';
 import { registerRegistrationOpsTools } from '../../tools/registrations-ops.js';
+import { registerAiAnalyticsTools } from '../../tools/ai-analytics.js';
+import { registerAppActivityTool } from '../../tools/app-activity.js';
+import { registerExportTool } from '../../tools/data-export.js';
 
 export const API = 'https://api.nevent.es';
 export const DATA = 'https://data.nevent.es';
@@ -163,6 +166,17 @@ export function setupChannels(fetchImpl: ReturnType<typeof vi.fn>, jwt = TEST_SE
   registerSendingSetupTool(server as never, dataClient, API);
   registerRegistrationReadTools(server as never, dataClient, API);
   registerRegistrationOpsTools(server as never, dataClient, API);
+  vi.stubGlobal('fetch', fetchImpl);
+  return { server, dataClient };
+}
+
+/** Register the phase 4 AI and analytics tools on a mock server and stub `fetch`. */
+export function setupAi(fetchImpl: ReturnType<typeof vi.fn>, jwt = 'test-jwt', maskPersonalData = false) {
+  const dataClient = new DataClient({ baseUrl: DATA, jwtToken: jwt }, 'tenant-xyz');
+  const server = makeMockServer(maskPersonalData);
+  registerAiAnalyticsTools(server as never, dataClient, API);
+  registerAppActivityTool(server as never, dataClient, API);
+  registerExportTool(server as never, dataClient, API);
   vi.stubGlobal('fetch', fetchImpl);
   return { server, dataClient };
 }

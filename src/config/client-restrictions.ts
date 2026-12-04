@@ -57,6 +57,10 @@ import { logger } from '../logger.js';
  *   masked attendee names and e-mails) waiting for an approval that a
  *   read-only client cannot give anyway (coverage phase 3).
  *
+ * - `nevent_export` — spreadsheet with the personal data of attendees, buyers or
+ *   segment members and a signed download link (coverage phase 4; WRITE class,
+ *   so already outside the read-only allowlist, named here as defence in depth).
+ *
  * `nevent_segment_execute` (full paginated contact list, PII) is deliberately
  * NOT excluded: the product owner decided on 2026-10-27 that restricted
  * clients may use it. To revert, add `'nevent_segment_execute'` back to this
@@ -68,6 +72,7 @@ export const EXCLUDED_TOOLS_READONLY_CLIENT: ReadonlySet<string> = new Set([
   'nevent_reset_tenant',
   'nevent_export_coupons',
   'nevent_list_registrations',
+  'nevent_export',
 ]);
 
 /**

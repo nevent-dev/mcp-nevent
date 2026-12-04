@@ -165,6 +165,19 @@ export const TOOL_OPERATIONS: Readonly<Record<string, OperationType>> = Object.f
   nevent_sending_setup: 'READ',
   nevent_list_registrations: 'READ',
 
+  // Coverage phase 4 — AI and advanced analytics (nev-api / nev-data-api, role-checked there). Every one reads stored or
+  // computed figures: none runs an LLM, writes or spends AI quota (the routes that do were not exposed).
+  nevent_churn_risk: 'READ',
+  nevent_best_send_time: 'READ',
+  nevent_campaign_benchmark: 'READ',
+  nevent_anomalies: 'READ',
+  nevent_template_history: 'READ',
+  nevent_monthly_report: 'READ',
+  nevent_app_activity: 'READ',
+  // WRITE, not READ: each call stores a spreadsheet with personal data in S3 and writes an audit row. Excluded from
+  // bearer-passthrough and read-only clients. Not in BEARER_WRITE_ALLOWLIST_HUMAN.
+  nevent_export: 'WRITE',
+
   // Sprint 2: Template tools (read from MongoDB)
   nevent_list_templates: 'READ',
   nevent_get_template: 'READ',

@@ -7,7 +7,7 @@
 [![Help Center](https://img.shields.io/badge/docs-help.nevent.ai-8B5CF6)](https://help.nevent.ai/en/nevent-ai/)
 [![smithery badge](https://smithery.ai/badge/samuel-fraga/nevent-mcp)](https://smithery.ai/servers/samuel-fraga/nevent-mcp)
 
-Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 96 tools across 19 groups (analytics, segmentation, campaigns and campaign actions, templates, deliverability, paid media, short URLs, media library, events and sales, event actions, contacts and audience, audience changes, WhatsApp templates, push and SMS, newsletters, landing registrations, sending setup, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
+Official MCP server for [Nevent](https://nevent.ai/en) — the marketing platform for live event promoters. 104 tools across 21 groups (analytics, segmentation, campaigns and campaign actions, templates, deliverability, paid media, short URLs, media library, events and sales, event actions, contacts and audience, audience changes, WhatsApp templates, push and SMS, newsletters, landing registrations, sending setup, AI and advanced analytics, spreadsheet export, multi-tenant, and help/discovery) over **OAuth 2.1** (hosted) or **stdio** (local).
 
 📚 **Full documentation:** **<https://help.nevent.ai/en/nevent-ai/>**
 
@@ -117,7 +117,7 @@ Add to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claud
 | Overview, transports and architecture | <https://help.nevent.ai/en/nevent-ai/developers/> |
 | Local installation and env vars | <https://help.nevent.ai/en/nevent-ai/developers/local-installation/> |
 | Multi-tenant model | <https://help.nevent.ai/en/nevent-ai/developers/multi-tenant/> |
-| Reference of all 96 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
+| Reference of all 104 tools | <https://help.nevent.ai/en/nevent-ai/developers/tools/> |
 | Troubleshooting and error codes | <https://help.nevent.ai/en/nevent-ai/developers/troubleshooting/> |
 
 ---
@@ -204,7 +204,7 @@ Authorization: Bearer <the promoter's nev-api JWT>
   repository. Requests are also capped per IP (600/min, applied before body parsing) and per token (300/min). `GET /health` is unauthenticated for load balancers and returns only `{status, version, commitSha}`.
 
 - **Write policy (off by default).** By default every session is READ-only
-  (63 tools). `MCP_BEARER_PASSTHROUGH_WRITES=human` additionally exposes, to
+  (70 tools). `MCP_BEARER_PASSTHROUGH_WRITES=human` additionally exposes, to
   sessions of a person (`principalType` HUMAN verified in `/auth/me`), 12
   write tools: `nevent_create_segment`, `nevent_update_segment`,
   `nevent_create_template`, `nevent_update_template`, `nevent_clone_template`,
@@ -224,7 +224,11 @@ Authorization: Bearer <the promoter's nev-api JWT>
   their READ companions that return no people (`nevent_list_whatsapp_templates`,
   `nevent_preview_channel_send`, `nevent_newsletter_stats`, `nevent_sending_setup`) are
   exposed, and `nevent_list_registrations` (masked registrants) is denied here and to
-  read-only OAuth clients. `SERVICE` sessions never get writes.
+  read-only OAuth clients. `SERVICE` sessions never get writes. The seven phase 4 analytics reads (`nevent_churn_risk`,
+  `nevent_best_send_time`, `nevent_campaign_benchmark`, `nevent_anomalies`, `nevent_template_history`,
+  `nevent_monthly_report`, `nevent_app_activity`) are exposed (`nevent_churn_risk` returns counts only
+  to restricted sessions), and `nevent_export` (spreadsheet of people with a signed link, WRITE class)
+  is denied here and to read-only OAuth clients.
   `upload_image`, `delete_image`, `reset_tenant`, `switch_tenant` and
   `list_tenants` are never exposed, and an unclassified tool is denied. The
   policy is fixed per session at `initialize`. Writes are **not safe to enable
